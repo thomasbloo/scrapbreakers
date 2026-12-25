@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { ARENA, BLADE, CANNON, MATCH, type RigId } from '../config/tuning';
+import { ENEMY_PARTS, PART_RULES, type EnemyId, type Fitting } from '../config/parts';
+import { ARENA, BLADE, CANNON, MATCH, type PlayerRigId } from '../config/tuning';
 import { CAMERA_PITCH } from '../input/commander';
 import { Duel, type SimEvent } from '../sim/duel';
 import { DEG, clamp, forward, headingOf, lerp, lerpAngle, wrapAngle, type Vec2 } from '../sim/math';
@@ -8,7 +9,7 @@ import { insideMargin } from '../sim/rules';
 import { buildArena, type Arena } from './arena';
 import { Effects } from './effects';
 import { PAINT, buildRobot, type RobotModel } from './models';
-import { blobTexture, buildAimLine, buildChevrons, buildHurtFan, buildSlashFan } from './overlays';
+import { blobTexture, buildAimLine, buildChevrons, buildHurtFan, buildSawFan, buildSlashFan } from './overlays';
 
 const FOV = 38;
 const FIGHT_DISTANCE = 18.5;
@@ -41,11 +42,13 @@ export class View {
   private arena: Arena;
   private actors: Actor[] = [];
   private showcase: RobotModel | null = null;
+  private highlight: Fitting | null = null;
   private showcaseShadow: THREE.Mesh;
   private chevrons = buildChevrons();
   private aimLine = buildAimLine();
   private slash = buildSlashFan();
   private hurt = buildHurtFan();
+  private sawFan = buildSawFan();
   private hurtLife = 0;
   private blob = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false });
 
@@ -79,7 +82,7 @@ export class View {
 
     this.arena = buildArena();
     this.scene.add(this.arena.group, this.effects.group,
-      this.chevrons.mesh, this.aimLine.mesh, this.slash.mesh, this.hurt.mesh);
+      this.chevrons.mesh, this.aimLine.mesh, this.slash.mesh, this.hurt.mesh, this.sawFan.mesh);
     this.showcaseShadow = this.makeBlob(3.4, 3.8);
     this.scene.add(this.showcaseShadow);
     this.setLowQuality(false);
@@ -117,7 +120,7 @@ export class View {
   private dropActors(): void {
     for (const a of this.actors) {
       this.scene.remove(a.model.root, a.shadow, a.marker);
-      a.model.material.dispose();
+      disposeModel(a.model);
       a.shadow.geometry.dispose();
       a.marker.traverse((o) => ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose());
     }
@@ -127,21 +130,26 @@ export class View {
   private dropShowcase(): void {
     if (!this.showcase) return;
     this.scene.remove(this.showcase.root);
-    this.showcase.material.dispose();
+    disposeModel(this.showcase);
     this.showcase = null;
   }
 
-  /** Menu state: one rig on the floor, slowly turning. */
-  showRig(id: RigId): void {
+  /**
+   * Menu and workshop: one rig on the floor. With a highlighted mount the rig
+   * turns to present it, otherwise it revolves slowly.
+   */
+  showRig(id: PlayerRigId, fittings: Fitting[] = [], highlight: Fitting | null = null): void {
+    const yaw = this.showcase ? this.showcase.root.rotation.y : 0.55;
+    this.highlight = highlight;
     this.dropActors();
     this.dropShowcase();
     this.effects.clear();
-    this.showcase = buildRobot(id);
-    this.showcase.root.rotation.y = 0.55;
+    this.showcase = buildRobot(id, fittings);
+    this.showcase.root.rotation.y = yaw;
     this.scene.add(this.showcase.root);
     this.showcaseShadow.visible = true;
     this.arena.setZone(1, false, 0);
-    this.chevrons.mesh.visible = this.aimLine.mesh.visible = this.slash.mesh.visible = this.hurt.mesh.visible = false;
+    this.chevrons.mesh.visible = this.aimLine.mesh.visible = this.slash.mesh.visible = this.hurt.mesh.visible = this.sawFan.mesh.visible = false;
   }
 
   startDuel(duel: Duel): void {
@@ -155,7 +163,9 @@ export class View {
     this.look = { x: 0, z: 0 };
     this.distance = INTRO_DISTANCE;
     this.actors = duel.robots.map((r) => {
-      const model = buildRobot(r.rig.id);
+      // The single duel has no breakable parts, but its enemy should look the same.
+      const gear = r.index === 1 && !r.parts.length ? ENEMY_PARTS[r.rig.id as EnemyId] : r.parts;
+      const model = buildRobot(r.rig.id, gear);
       const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
       const marker = r.index === 1 ? enemyMarker() : playerMarker();
       this.scene.add(model.root, shadow, marker);
@@ -208,6 +218,13 @@ export class View {
           }
           break;
         }
+        case 'partBroken': {
+          fx.scrap(e.at, [PAINT.enemyPlate, PAINT.bone, PAINT.steel], 7);
+          fx.flash(e.at, 2.2);
+          fx.ring(e.at, 2.6, 0.35, 0x7ff0e0);
+          bump(0.35);
+          break;
+        }
         case 'thud':
           fx.dust(e.point, e.normal, 6);
           if (e.speed > 6) fx.spark(e.point, e.normal, 6, 7, 0.4);
@@ -253,7 +270,20 @@ export class View {
   renderShowcase(dt: number): void {
     this.clock += dt;
     if (this.showcase) {
-      if (!this.reducedMotion) this.showcase.root.rotation.y += dt * 0.35;
+      const h = this.highlight;
+      const root = this.showcase.root;
+      if (h) {
+        // Bring the mount round to face the camera, a little off square.
+        const face = { front: 0.6, left: -Math.PI / 2 + 0.5, right: Math.PI / 2 - 0.5, rear: Math.PI - 0.6 }[h.mount];
+        root.rotation.y += wrapAngle(face - root.rotation.y) * (1 - Math.exp(-6 * dt));
+      } else if (!this.reducedMotion) root.rotation.y += dt * 0.35;
+      for (const p of this.showcase.parts) {
+        const lit = h?.mount === p.fitting.mount;
+        p.material.emissive.setHex(0x7ff0e0);
+        p.material.emissiveIntensity = lit ? 0.12 + (this.reducedMotion ? 0.1 : 0.1 * Math.sin(this.clock * 5)) : 0;
+        p.frame.visible = lit;
+        if (p.spinner) p.spinner.rotation.y += dt * (lit ? 9 : 1.5);
+      }
       if (this.showcase.blade) this.showcase.blade.rotation.y = -0.5;
     }
     this.showcaseShadow.rotation.y = this.showcase?.root.rotation.y ?? 0;
@@ -329,6 +359,8 @@ export class View {
       model.barrel.position.z = -a.recoil * 0.28;
     }
 
+    this.poseParts(a, r, dt);
+
     const world = (v: THREE.Vector3) => ({ x: at.x + f.x * v.z + f.z * v.x, z: at.z + f.z * v.z - f.x * v.x });
     a.smoke -= dt;
     if (a.smoke <= 0 && dt > 0) {
@@ -349,6 +381,29 @@ export class View {
       } else {
         a.smoke = 0.05;
       }
+    }
+  }
+
+  private poseParts(a: Actor, r: Robot, dt: number): void {
+    for (const p of a.model.parts) {
+      const state = r.parts.find((x) => x.mount === p.fitting.mount);
+      p.group.visible = state?.intact ?? true;
+      if (p.spinner && !r.dead) p.spinner.rotation.y += dt * (r.sawRunning ? (r.intent === 'spinup' || r.intent === 'press' ? 34 : 20) : 0.6);
+      if (!state) continue;
+      if (state.biting && dt > 0 && Math.random() < 0.6) {
+        const d = p.fitting.mount === 'left' ? 1 : -1;
+        const f = forward(r.heading);
+        const reach = r.rig.half.x + 0.7;
+        const at = { x: r.pos.x + f.z * d * reach, z: r.pos.z - f.x * d * reach };
+        this.effects.spark(at, { x: -f.x, z: -f.z }, 2, 8, 0.9);
+      }
+      const targetable = Number.isFinite(state.durability) && state.intact;
+      p.frame.visible = targetable;
+      if (!targetable) continue;
+      // Teal while sound, orange as it is about to go. A survivor stays lit on the wreck.
+      const left = clamp(state.durability / PART_RULES.durability, 0, 1);
+      p.frame.material.color.setHex(left > 0.99 ? 0x7ff0e0 : left > 0.5 ? 0xffd27a : 0xff7a3a);
+      p.frame.material.opacity = r.dead ? 1 : 0.8;
     }
   }
 
@@ -400,6 +455,16 @@ export class View {
     } else {
       u.uAlpha.value = Math.max(0, u.uAlpha.value - dt * 6);
       this.slash.mesh.visible = u.uAlpha.value > 0;
+    }
+
+    const winding = foe.intent === 'spinup' || foe.intent === 'press';
+    this.sawFan.mesh.visible = winding && foe.has('saw');
+    if (winding) {
+      this.sawFan.mesh.position.set(shown[1].x, 0.06, shown[1].z);
+      this.sawFan.mesh.rotation.y = shown[1].heading - Math.PI / 2;
+      this.sawFan.uniforms.uHead.value = 2;
+      this.sawFan.uniforms.uTail.value = 9;
+      this.sawFan.uniforms.uAlpha.value = foe.intent === 'press' ? 0.95 : 0.35 + 0.3 * Math.sin(this.clock * 18) ** 2;
     }
 
     this.hurtLife = Math.max(0, this.hurtLife - dt);
@@ -455,6 +520,14 @@ export class View {
 
   get dead(): boolean {
     return this.renderer.getContext().isContextLost();
+  }
+}
+
+function disposeModel(m: RobotModel): void {
+  m.material.dispose();
+  for (const p of m.parts) {
+    p.material.dispose();
+    p.frame.material.dispose();
   }
 }
 

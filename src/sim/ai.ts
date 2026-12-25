@@ -1,4 +1,4 @@
-import { RAMMER_AI as AI, RIGS } from '../config/tuning';
+import { RAMMER_AI as AI, SIDEWINDER_AI as SW } from '../config/tuning';
 import { idleCommand, type Command } from './drive';
 import type { Duel } from './duel';
 import { DEG, clamp, forward, headingOf, wrapAngle, type Vec2 } from './math';
@@ -138,7 +138,7 @@ export class RammerAI implements Controller {
 
   /** Where the foe will roughly be when the charge lands. The chevrons show it honestly. */
   private leadPoint(self: Robot, foe: Robot, zone: number): Vec2 {
-    const speed = RIGS.rammer.maxSpeed * RIGS.rammer.boost.mult;
+    const speed = self.rig.maxSpeed * self.rig.boost.mult;
     const remaining = this.state === 'telegraph' ? Math.max(AI.locked, AI.telegraph - this.t) : AI.telegraph;
     const t = (remaining + dist(self.pos, foe.pos) / speed) * AI.lead;
     return clampInside({ x: foe.pos.x + foe.vel.x * t, z: foe.pos.z + foe.vel.z * t }, 1, zone);
@@ -182,5 +182,82 @@ export class RammerAI implements Controller {
     }
     this.anchorAge += dt;
     return this.anchorAge > AI.stuckTime;
+  }
+}
+
+/**
+ * Circles with its saw side toward the player, spins the saw up, leans in to
+ * cut, then jams. It has nothing on its left, so turning inside it is safe.
+ */
+export class SidewinderAI implements Controller {
+  private state: 'orbit' | 'telegraph' | 'press' | 'recover' = 'orbit';
+  private t = 0;
+  private wait = 1;
+
+  private enter(state: SidewinderAI['state']): void {
+    this.state = state;
+    this.t = 0;
+  }
+
+  think(duel: Duel, self: Robot, foe: Robot, dt: number): Command {
+    this.t += dt;
+    const cmd = idleCommand();
+    const range = dist(self.pos, foe.pos);
+    const armed = self.has('saw');
+    self.sawRunning = this.state !== 'recover';
+
+    switch (this.state) {
+      case 'orbit':
+        self.intent = range > SW.orbit + 3 ? 'approach' : 'circle';
+        this.circle(duel, self, foe, SW.orbit, 0.95, cmd);
+        if (range > SW.orbit + 5) cmd.boost = self.boostCooldown <= 0;
+        if (duel.time > SW.openingGrace && this.t > this.wait && range < SW.orbit + 2.2) this.enter('telegraph');
+        break;
+      case 'telegraph':
+        self.intent = 'spinup';
+        this.circle(duel, self, foe, SW.orbit - 1, 0.55, cmd);
+        if (this.t >= SW.telegraph) this.enter('press');
+        break;
+      case 'press':
+        self.intent = 'press';
+        // Without the saw it can only barge past.
+        // Ease off once touching so the teeth stay in.
+        this.circle(duel, self, foe, armed ? 1.6 : 0.6, range < 3 ? 0.75 : 1, cmd);
+        if (range > 4 && this.t < 0.6) cmd.boost = self.boostCooldown <= 0;
+        if (this.t >= SW.press) this.enter('recover');
+        break;
+      case 'recover':
+        self.intent = 'recover';
+        if (this.t >= SW.recover) {
+          this.wait = SW.orbitTime[0] + duel.rng() * (SW.orbitTime[1] - SW.orbitTime[0]);
+          this.enter('orbit');
+        }
+        break;
+    }
+    return cmd;
+  }
+
+  /** Drive a circle of the given radius with the player on the right-hand side. */
+  private circle(duel: Duel, self: Robot, foe: Robot, radius: number, power: number, cmd: Command): void {
+    const zone = duel.zone;
+    const dx = foe.pos.x - self.pos.x;
+    const dz = foe.pos.z - self.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const u = { x: dx / d, z: dz / d };
+    // Heading that puts the player exactly on the right.
+    const tangent = { x: u.z, z: -u.x };
+    const lean = clamp((d - radius) / 2.2, -1.2, 1.4);
+    let x = tangent.x + u.x * lean + foe.vel.x * 0.05;
+    let z = tangent.z + u.z * lean + foe.vel.z * 0.05;
+    // Near the fence or the closing ring, bend back toward the middle.
+    const margin = insideMargin({ x: self.pos.x + tangent.x * 1.6, z: self.pos.z + tangent.z * 1.6 }, zone);
+    if (margin < 1.6) {
+      const c = Math.hypot(self.pos.x, self.pos.z) || 1;
+      const pull = clamp((1.6 - margin) * 0.9, 0, 2.2);
+      x -= (self.pos.x / c) * pull;
+      z -= (self.pos.z / c) * pull;
+    }
+    const l = Math.hypot(x, z) || 1;
+    cmd.move = { x: (x / l) * power, z: (z / l) * power };
   }
 }

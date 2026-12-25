@@ -1,10 +1,25 @@
+import { PART_RULES, type Fitting, type Mount, type PartId } from '../config/parts';
 import { CANNON, type RigDef } from '../config/tuning';
 import type { Vec2 } from './math';
 import type { HullBody } from './physics';
 
-export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition';
+export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
+  | 'circle' | 'spinup' | 'press';
+
+export interface RobotPart extends Fitting {
+  /** Remaining durability. Infinite for player gear, which cannot break yet. */
+  durability: number;
+  intact: boolean;
+  /** Saws only: seconds until the next bite. */
+  cooldown: number;
+  /** Saws only: cutting right now. */
+  biting: boolean;
+}
 
 export class Robot {
+  readonly parts: RobotPart[];
+  /** False while a saw is jammed. */
+  sawRunning = true;
   hp: number;
   pos: Vec2;
   heading: number;
@@ -46,7 +61,10 @@ export class Robot {
   /** Announced attack line, drawn on the floor. */
   chargeLine: { heading: number; length: number } | null = null;
 
-  constructor(readonly rig: RigDef, readonly index: 0 | 1, readonly hull: HullBody) {
+  constructor(public rig: RigDef, readonly index: 0 | 1, readonly hull: HullBody, fittings: Fitting[] = [], breakable = false) {
+    this.parts = fittings.map((f) => ({
+      ...f, durability: breakable ? PART_RULES.durability : Infinity, intact: true, cooldown: 0, biting: false,
+    }));
     this.hp = rig.hp;
     this.pos = hull.pos;
     this.heading = hull.heading;
@@ -59,6 +77,12 @@ export class Robot {
   }
   get boosting(): boolean {
     return this.boostLeft > 0;
+  }
+  partAt(mount: Mount | null): RobotPart | null {
+    return mount ? this.parts.find((p) => p.mount === mount && p.intact) ?? null : null;
+  }
+  has(part: PartId): boolean {
+    return this.parts.some((p) => p.part === part && p.intact);
   }
   get dead(): boolean {
     return this.hp <= 0;

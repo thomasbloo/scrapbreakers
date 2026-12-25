@@ -3,7 +3,7 @@ import type { Vec2 } from '../sim/math';
 
 const SPARKS = 140;
 const PUFFS = 150;
-const DEBRIS = 30;
+const DEBRIS = 36;
 const SHOTS = 12;
 
 interface Particle { life: number; max: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number }
@@ -147,7 +147,12 @@ export class Effects {
       });
       if (i % 4 === 0) this.spark(at, { x: Math.sin(a), z: Math.cos(a) }, 7, 11);
     }
-    for (let i = 0; i < DEBRIS / 2; i++) {
+    this.scrap(at, colors, DEBRIS / 2);
+  }
+
+  /** Loose chunks that tumble and settle. Purely decorative. */
+  scrap(at: Vec2, colors: number[], count: number): void {
+    for (let i = 0; i < count; i++) {
       const j = this.nextDebris;
       this.nextDebris = (this.nextDebris + 1) % DEBRIS;
       const d = this.debris[j]!;
