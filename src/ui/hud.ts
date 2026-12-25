@@ -1,3 +1,4 @@
+import { PARTS, PART_RULES } from '../config/parts';
 import { BLADE, CANNON, MATCH, type RigDef } from '../config/tuning';
 import type { TouchController } from '../input/touch';
 import type { View } from '../render/view';
@@ -8,7 +9,7 @@ import type { Intent } from '../sim/robot';
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export const WEAPON_NAMES: Record<WeaponId, string> = {
-  blade: 'Blade', spikes: 'Front spikes', cannon: 'Cannon', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
+  blade: 'Blade', spikes: 'Front spikes', saw: 'Saw', cannon: 'Cannon', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
 };
 
 const ICONS: Record<string, string> = {
@@ -22,6 +23,7 @@ const INTENTS: Record<Intent, [text: string, cls: string]> = {
   idle: ['', ''], approach: ['Closing in', ''], lineup: ['Lining up', ''], reposition: ['Backing off', ''],
   telegraph: ['Aiming a charge', 'warn'], locked: ['Locked on, move!', 'danger'], charge: ['Charging', 'danger'],
   recover: ['Stalled, hit it!', 'open'],
+  circle: ['Circling', ''], spinup: ['Saw spinning up', 'warn'], press: ['Cutting in, boost clear!', 'danger'],
 };
 
 /** Write to the DOM only when something changed. */
@@ -62,14 +64,19 @@ export class Hud {
     $('pips').innerHTML = '<i></i>'.repeat(CANNON.magazine);
   }
 
-  start(duel: Duel): void {
+  start(duel: Duel, round = '', tip = ''): void {
+    this.tip = tip;
     this.cache.reset();
     const rig: RigDef = duel.player.rig;
     $('me-name').textContent = rig.name;
     $('foe-name').textContent = duel.foe.rig.name;
     this.primary.querySelector('.icon')!.innerHTML = ICONS[rig.primary] ?? '';
     this.primary.querySelector('label')!.textContent = LABELS[rig.primary] ?? '';
-    this.passive.hidden = !rig.spikes;
+    const automatic = [rig.spikes && ['spikes', 'Spikes'], duel.player.has('saw') && ['saw', 'Saw']].filter(Boolean) as [string, string][];
+    this.passive.innerHTML = automatic.map(([id, name]) => `<div data-id="${id}">${name}<em>auto</em></div>`).join('');
+    this.passive.classList.toggle('high', rig.primary === 'gun');
+    $('foe-parts').innerHTML = duel.foe.parts.map((p) => `<div data-mount="${p.mount}">${PARTS[p.part].name}<i></i></div>`).join('');
+    $('round').textContent = round;
     $('pips').hidden = rig.primary !== 'gun';
     $('me-note').textContent = '';
     this.noteLeft = this.noteDamage = this.bannerLeft = 0;
@@ -82,12 +89,14 @@ export class Hud {
 
   handle(events: SimEvent[], duel: Duel, view: View): void {
     for (const e of events) {
-      if (e.type === 'count') this.say(String(e.value), '', 1.1);
+      if (e.type === 'count') this.say(String(e.value), this.tip, 1.1);
       else if (e.type === 'start') this.say('Fight!', '', 0.7);
       else if (e.type === 'overtime') this.say('Overtime', 'Get to the middle. The ring is closing.', 2.8);
       else if (e.type === 'ko') this.say('Knockout', '', 2);
       else if (e.type === 'result' && e.result.by === 'decision') this.say('Time', '', 1);
-      else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
+      else if (e.type === 'partBroken') {
+        this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} destroyed`, 'part', 22);
+      } else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
       else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, 'Out of range', 'info', 17);
       else if (e.type === 'hit') this.hit(e.hit, view);
     }
@@ -102,7 +111,8 @@ export class Hud {
 
   private hit(h: HitInfo, view: View): void {
     const size = clamp(17 + h.damage * 0.45, 17, 34);
-    this.float(view, h.point.x, h.point.z, `${Math.round(h.damage)}${h.flank ? ' flank!' : ''}`, h.target === 1 ? 'mine' : 'hurt', size);
+    const on = h.part ? ` ${PARTS[h.part.id].name.toLowerCase()}` : h.flank ? ' flank!' : '';
+    this.float(view, h.point.x, h.point.z, `${Math.round(h.damage)}${on}`, h.target === 0 ? 'hurt' : h.part ? 'part' : 'mine', size);
     // A scrape right after a big hit must not hide what really hurt.
     if (h.target === 0 && (h.damage >= this.noteDamage || this.noteLeft < 0.9)) {
       this.noteDamage = h.damage;
@@ -151,7 +161,7 @@ export class Hud {
 
     const t = Math.floor(duel.time + 1e-6);
     c.set('clock', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, (v) => {
-      $('clock').textContent = v;
+      $('time').textContent = v;
       $('clock').classList.toggle('over', duel.time >= MATCH.overtime);
     });
     c.set('intent', duel.phase === 'fight' ? foe.intent : 'idle', (v) => {
@@ -169,15 +179,33 @@ export class Hud {
         [...$('pips').children].forEach((el, i) => el.classList.toggle('out', i >= p.ammo));
       });
     }
+    for (const part of foe.parts) {
+      const left = part.intact ? clamp(part.durability / PART_RULES.durability, 0, 1) : 0;
+      c.set(`part-${part.mount}`, left.toFixed(2), () => {
+        const el = $('foe-parts').querySelector<HTMLElement>(`[data-mount=${part.mount}]`)!;
+        el.className = !part.intact ? 'lost' : left < 0.6 ? 'worn' : '';
+        el.querySelector('i')!.style.transform = `scaleX(${left})`;
+      });
+    }
+    if (p.has('saw')) {
+      c.set('saw', String(p.parts.some((x) => x.biting)), (v) => this.lamp('saw', v === 'true'));
+    }
     if (p.rig.spikes) {
       const f = { x: Math.sin(p.heading), z: Math.cos(p.heading) };
       const live = p.vel.x * f.x + p.vel.z * f.z > 3.5;
-      c.set('spikes', String(live), (v) => this.passive.classList.toggle('live', v === 'true'));
+      c.set('spikes', String(live), (v) => this.lamp('spikes', v === 'true'));
     }
 
     this.placeStick(touch, size);
     this.placeAim(touch);
     this.placeArrow(duel, view, size);
+  }
+
+  /** One line shown under the countdown. */
+  private tip = '';
+
+  private lamp(id: string, on: boolean): void {
+    this.passive.querySelector(`[data-id=${id}]`)?.classList.toggle('live', on);
   }
 
   private control(el: HTMLElement, key: string, fill: number, ready: boolean, down: boolean): void {

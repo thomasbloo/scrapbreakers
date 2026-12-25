@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { BLADE, type RigId } from '../config/tuning';
+import { PARTS, type Fitting, type Mount, type PartId } from '../config/parts';
+import { BLADE, RIGS, type RigId } from '../config/tuning';
+import { mountOffset } from '../sim/physics';
 import { Kit, hullOutline } from './kit';
 
 export const PAINT = {
@@ -10,7 +12,18 @@ export const PAINT = {
 
 const WHEEL_RADIUS = 0.37;
 
+export interface PartModel {
+  fitting: Fitting;
+  group: THREE.Group;
+  /** Turns on the spot while running. Saws only. */
+  spinner: THREE.Object3D | null;
+  material: THREE.MeshStandardMaterial;
+  /** Bracket-like frame that marks a breakable part. */
+  frame: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+}
+
 export interface RobotModel {
+  parts: PartModel[];
   root: THREE.Group;
   /** Leans and jolts without moving the wheels. */
   body: THREE.Group;
@@ -165,20 +178,141 @@ function rammerBody(): THREE.BufferGeometry {
   }
   k.box([1.96, 0.42, 0.2], PAINT.enemyDark, { at: [0, 0.46, 1.1], rot: [-0.25, 0, 0] });
   k.box([1.96, 0.1, 0.22], PAINT.enemyPlate, { at: [0, 0.64, 1.06], rot: [-0.25, 0, 0] });
-  for (const x of [-0.78, -0.26, 0.26, 0.78]) {
-    k.cyl(0, 0.14, 0.62, PAINT.bone, { at: [x, 0.42, 1.44], rot: [Math.PI / 2, 0, 0] }, 5);
-  }
-  // Tusks and a tall tail fin.
-  k.pair([0.12, 0.12, 0.7], PAINT.bone, { at: [0.98, 0.7, 0.98], rot: [-0.35, -0.12, 0] });
+  // A tall tail fin.
   k.box([0.1, 0.55, 0.62], PAINT.enemyPlate, { at: [0, 1.22, -0.86], rot: [0.3, 0, 0] });
   k.pair([0.34, 0.08, 0.8], PAINT.enemyDark, { at: [0.84, 0.82, -0.7] });
   fittings(k, 0.6, 1.1, PAINT.bone);
   return k.build();
 }
 
+/** Low, narrow and lopsided: everything hangs off the right-hand side. */
+function sidewinderBody(): THREE.BufferGeometry {
+  const k = new Kit();
+  k.slab(hullOutline(0.62, 1.2, 1.25, 0.34, 0.4, 0.5), 0.26, 0.7, 0.06, PAINT.enemy);
+  k.slab([[0.1, 0.75], [0.1, -1.0], [-0.52, -0.8], [-0.52, 0.45]], 0.7, 1.0, 0.1, PAINT.enemyPlate);
+  // Bare left flank with a pale stripe: the safe side reads as unarmed.
+  k.box([0.16, 0.05, 1.7], PAINT.bone, { at: [0.42, 0.72, -0.1] });
+  // Saw gantry on the right.
+  k.box([0.3, 0.22, 0.9], PAINT.enemyDark, { at: [-0.72, 0.84, 0] });
+  k.box([0.14, 0.14, 1.9], PAINT.darkSteel, { at: [-0.5, 1.06, -0.05] });
+  k.cyl(0.07, 0.07, 1.5, PAINT.bone, { at: [0.36, 1.3, -0.9], rot: [-0.35, 0, 0] }, 6);
+  k.box([0.5, 0.05, 0.3], PAINT.enemyPlate, { at: [0.36, 1.05, -1.05], rot: [0.2, 0, 0] });
+  for (const z of [0.72, -0.72]) k.pair([0.3, 0.1, 0.14], PAINT.darkSteel, { at: [0.64, 0.42, z] });
+  fittings(k, 0.6, 1.15, PAINT.bone);
+  return k.build();
+}
+
+/** The Rammer's big brother: slab-sided, armoured cab, twin stacks. */
+function maulerBody(): THREE.BufferGeometry {
+  const k = new Kit();
+  k.slab([[1.0, 1.25], [1.0, 0.1], [0.72, -1.3], [-0.72, -1.3], [-1.0, 0.1], [-1.0, 1.25]], 0.26, 0.98, 0.06, PAINT.enemy);
+  k.slab([[0.72, 0.62], [0.72, -0.6], [0.5, -1.0], [-0.5, -1.0], [-0.72, -0.6], [-0.72, 0.62]], 0.98, 1.5, 0.12, PAINT.enemyDark);
+  for (const [i, z] of [1.12, 0.86].entries()) {
+    const c = i ? PAINT.bone : PAINT.enemyPlate;
+    k.pair([0.58, 0.05, 0.17], c, { at: [0.33, 0.99, z - 0.1], rot: [0, 0.55, 0] });
+  }
+  k.box([1.3, 0.06, 0.24], PAINT.enemyPlate, { at: [0, 1.52, 0.2] });
+  k.box([1.3, 0.06, 0.24], PAINT.bone, { at: [0, 1.52, -0.2] });
+  k.box([2.2, 0.62, 0.22], PAINT.enemyDark, { at: [0, 0.58, 1.25], rot: [-0.2, 0, 0] });
+  k.box([2.2, 0.12, 0.24], PAINT.enemyPlate, { at: [0, 0.86, 1.2], rot: [-0.2, 0, 0] });
+  k.pair([0.2, 0.6, 1.5], PAINT.enemyPlate, { at: [1.08, 0.74, -0.1], rot: [0, 0, -0.1] });
+  for (const s of [-1, 1]) k.cyl(0.12, 0.14, 0.9, PAINT.steel, { at: [s * 0.62, 1.55, -0.95] }, 8);
+  fittings(k, 0.9, 1.25, PAINT.bone);
+  return k.build();
+}
+
+/** Parts are authored facing +z, outward from their mount, with the hull edge at z = 0. */
+const PART_BODIES: Record<PartId, () => THREE.BufferGeometry> = {
+  spikes: () => {
+    const k = new Kit();
+    k.box([1.7, 0.16, 0.14], PAINT.enemyPlate, { at: [0, 0.44, 0.04] });
+    for (const x of [-0.7, -0.24, 0.24, 0.7]) {
+      k.cyl(0, 0.15, 0.6, PAINT.bone, { at: [x, 0.44, 0.34], rot: [Math.PI / 2, 0, 0] }, 5);
+    }
+    return k.build();
+  },
+  saw: () => {
+    const k = new Kit();
+    k.box([0.26, 0.14, 0.42], PAINT.enemyPlate, { at: [0, 0.98, 0.08] });
+    k.box([0.5, 0.2, 0.2], PAINT.darkSteel, { at: [0, 0.84, -0.04] });
+    k.cyl(0.13, 0.13, 0.16, PAINT.bone, { at: [0, 0.96, 0.26] }, 8);
+    return k.build();
+  },
+  plate: () => {
+    const k = new Kit();
+    k.box([1.7, 0.66, 0.12], PAINT.steel, { at: [0, 0.62, 0.12], rot: [-0.1, 0, 0] });
+    k.box([1.7, 0.1, 0.15], PAINT.enemyPlate, { at: [0, 0.9, 0.1], rot: [-0.1, 0, 0] });
+    for (const x of [-0.68, 0.68]) {
+      for (const y of [0.44, 0.78]) k.cyl(0.06, 0.06, 0.08, PAINT.bone, { at: [x, y, 0.2], rot: [Math.PI / 2, 0, 0] }, 6);
+    }
+    k.box([0.3, 0.2, 0.2], PAINT.darkSteel, { at: [0, 0.6, 0] });
+    return k.build();
+  },
+  afterburner: () => {
+    const k = new Kit();
+    const out: [number, number, number] = [Math.PI / 2, 0, 0];
+    k.box([0.86, 0.34, 0.2], PAINT.enemyPlate, { at: [0, 0.6, 0.04] });
+    for (const x of [-0.24, 0.24]) {
+      k.cyl(0.22, 0.16, 0.36, PAINT.steel, { at: [x, 0.6, 0.26], rot: out }, 10);
+      k.cyl(0.17, 0.17, 0.38, 0xff7a1f, { at: [x, 0.6, 0.262], rot: out }, 10);
+    }
+    return k.build();
+  },
+};
+
+function sawDisc(): THREE.BufferGeometry {
+  const k = new Kit();
+  k.cyl(0.44, 0.44, 0.05, PAINT.steel, {}, 16);
+  k.cyl(0.2, 0.2, 0.07, PAINT.enemyPlate, {}, 8);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    k.box([0.14, 0.05, 0.14], PAINT.edge, { at: [Math.sin(a) * 0.46, 0, Math.cos(a) * 0.46], rot: [0, a + 0.7, 0] });
+  }
+  return k.build();
+}
+
+const MOUNT_YAW: Record<Mount, number> = { front: 0, left: Math.PI / 2, right: -Math.PI / 2, rear: Math.PI };
+
+function buildPart(id: RigId, fitting: Fitting): PartModel {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.15 });
+  const group = new THREE.Group();
+  const o = mountOffset(RIGS[id], fitting.mount);
+  group.position.set(o.x, 0, o.z);
+  group.rotation.y = MOUNT_YAW[fitting.mount];
+  const add = (key: string, make: () => THREE.BufferGeometry) => {
+    const m = new THREE.Mesh(shared(key, make), material);
+    m.castShadow = true;
+    group.add(m);
+    return m;
+  };
+  add(`part-${fitting.part}`, PART_BODIES[fitting.part]);
+  let spinner: THREE.Object3D | null = null;
+  if (fitting.part === 'saw') {
+    spinner = add('saw-disc', sawDisc);
+    spinner.position.set(0, 0.9, 0.26);
+  }
+  const { half, depth } = PARTS[fitting.part].size;
+  const box = shared(`frame-${fitting.part}`, () => {
+    const g = new THREE.BoxGeometry(half * 2 + 0.16, 0.86, depth + 0.2);
+    const e = new THREE.EdgesGeometry(g);
+    g.dispose();
+    return e;
+  });
+  const frame = new THREE.LineSegments(box, new THREE.LineBasicMaterial({ color: 0x7ff0e0, transparent: true, depthTest: false }));
+  frame.position.set(0, 0.62, depth / 2);
+  frame.visible = false;
+  frame.renderOrder = 5;
+  group.add(frame);
+  return { fitting, group, spinner, material, frame };
+}
+
 function lights(id: RigId): THREE.BufferGeometry {
   const k = new Kit();
-  if (id === 'rammer') {
+  if (id === 'mauler') {
+    k.pair([0.34, 0.09, 0.06], 0xff3b20, { at: [0.36, 1.28, 0.6], rot: [0, 0, 0.3] });
+  } else if (id === 'sidewinder') {
+    k.box([0.3, 0.08, 0.06], 0xff3b20, { at: [-0.22, 0.88, 0.62] });
+  } else if (id === 'rammer') {
     k.pair([0.26, 0.07, 0.06], 0xff3b20, { at: [0.3, 0.98, 0.42], rot: [0, 0, 0.35] });
     k.pair([0.16, 0.08, 0.05], 0xff3b20, { at: [0.36, 0.5, -1.17] });
   } else {
@@ -191,9 +325,10 @@ function lights(id: RigId): THREE.BufferGeometry {
 
 const BODIES: Record<RigId, () => THREE.BufferGeometry> = {
   gladiator: gladiatorBody, juggernaut: juggernautBody, gunner: gunnerBody, rammer: rammerBody,
+  sidewinder: sidewinderBody, mauler: maulerBody,
 };
 
-export function buildRobot(id: RigId): RobotModel {
+export function buildRobot(id: RigId, fittings: Fitting[] = []): RobotModel {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.62, metalness: 0.12 });
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -207,8 +342,8 @@ export function buildRobot(id: RigId): RobotModel {
   mesh(`${id}-body`, BODIES[id], body);
   mesh(`${id}-lights`, () => lights(id), body, glow);
 
-  const width = id === 'juggernaut' ? 0.42 : id === 'gunner' ? 0.28 : 0.34;
-  const track = { gladiator: 0.88, juggernaut: 0.94, gunner: 0.86, rammer: 0.9 }[id];
+  const width = id === 'juggernaut' || id === 'mauler' ? 0.42 : id === 'gunner' || id === 'sidewinder' ? 0.28 : 0.34;
+  const track = { gladiator: 0.88, juggernaut: 0.94, gunner: 0.86, rammer: 0.9, sidewinder: 0.84, mauler: 1.0 }[id];
   const wheels: RobotModel['wheels'] = [];
   for (const front of [true, false]) {
     for (const s of [-1, 1]) {
@@ -236,9 +371,11 @@ export function buildRobot(id: RigId): RobotModel {
     barrel = mesh('barrel', barrelGeometry, turret);
     root.add(turret);
   }
-  const back = id === 'juggernaut' ? 1.4 : 1.3;
+  const parts = fittings.map((f) => buildPart(id, f));
+  for (const p of parts) body.add(p.group);
+  const back = id === 'juggernaut' || id === 'mauler' ? 1.4 : 1.3;
   return {
-    root, body, wheels, blade, turret, barrel, material, wheelRadius: WHEEL_RADIUS,
+    parts, root, body, wheels, blade, turret, barrel, material, wheelRadius: WHEEL_RADIUS,
     exhausts: [new THREE.Vector3(0.34, 0.85, -back), new THREE.Vector3(-0.34, 0.85, -back)],
   };
 }

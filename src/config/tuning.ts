@@ -1,7 +1,7 @@
 // Every gameplay number lives here. Units: metres, seconds, degrees, HP.
 
-export type RigId = 'gladiator' | 'juggernaut' | 'gunner' | 'rammer';
-export type PlayerRigId = Exclude<RigId, 'rammer'>;
+export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner';
+export type RigId = PlayerRigId | 'rammer' | 'sidewinder' | 'mauler';
 export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'none';
 
 export interface RigDef {
@@ -31,7 +31,7 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'gladiator', name: 'Gladiator', hp: 110, mass: 10, maxSpeed: 10, turnDeg: 260,
     half: { x: 0.9, z: 1.2 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    primary: 'slash', spikes: false, spikeScale: { front: 1, flank: 1 },
+    primary: 'slash', spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Sweeping blade',
     hint: 'Dodge the charge, then SLASH while its nose points away from you.',
   },
@@ -47,7 +47,7 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'gunner', name: 'Gunner', hp: 85, mass: 8, maxSpeed: 11, turnDeg: 285,
     half: { x: 0.85, z: 1.15 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    primary: 'gun', spikes: false, spikeScale: { front: 1, flank: 1 },
+    primary: 'gun', spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Roof cannon',
     hint: 'Hold and drag GUN to aim: full damage. A quick tap aims itself but hits softer.',
   },
@@ -58,6 +58,20 @@ export const RIGS: Record<RigId, RigDef> = {
     boost: { mult: 2, duration: 0.65, cooldown: 1.1, steer: 0, grip: 9 },
     primary: 'none', spikes: true, spikeScale: { front: 1, flank: 1 },
     signature: 'Charging spikes', hint: '',
+  },
+  sidewinder: {
+    id: 'sidewinder', name: 'Sidewinder', hp: 170, mass: 9, maxSpeed: 9, turnDeg: 240,
+    half: { x: 0.85, z: 1.25 },
+    boost: { mult: 1.5, duration: 0.3, cooldown: 2, steer: 1, grip: 20 },
+    primary: 'none', spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Side saw', hint: '',
+  },
+  mauler: {
+    id: 'mauler', name: 'Mauler', hp: 260, mass: 16, maxSpeed: 6.5, turnDeg: 150,
+    half: { x: 1.1, z: 1.35 },
+    boost: { mult: 2.15, duration: 0.65, cooldown: 1.1, steer: 0, grip: 9 },
+    primary: 'none', spikes: true, spikeScale: { front: 1, flank: 1 },
+    signature: 'Heavy spikes', hint: '',
   },
 };
 
@@ -123,6 +137,18 @@ export const RAMMER_AI = {
   lead: 0.75,
   repositionTimeout: 1.3,
   stuckTime: 0.7,
+};
+
+export const SIDEWINDER_AI = {
+  /** Distance it circles at while waiting for an opening. */
+  orbit: 5.2,
+  orbitTime: [1.1, 1.9] as [number, number],
+  /** Saw spins up, with a red arc on that side. */
+  telegraph: 0.6,
+  press: 2.1,
+  /** Saw jammed, no drive: the moment to hit back. */
+  recover: 1.3,
+  openingGrace: 1.2,
 };
 
 export const TOUCH = {

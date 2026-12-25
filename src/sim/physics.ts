@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { ARENA, CONTACT, SIM, type RigDef } from '../config/tuning';
+import { PARTS, type Fitting, type Mount } from '../config/parts';
 import type { Vec2 } from './math';
 
 let ready: Promise<void> | null = null;
@@ -13,15 +14,26 @@ export interface Contact {
   point: Vec2;
   /** World normal pointing from the first body to the second. */
   normal: Vec2;
+  /** Equipment that made the contact on each body, or null for bare hull. */
+  mountA: Mount | null;
+  mountB: Mount | null;
 }
 
-export interface RayHit { distance: number; point: Vec2 }
+export interface RayHit { distance: number; point: Vec2; mount: Mount | null }
 
 const HULL_Y = 0.5;
 const yaw = (h: number) => ({ x: 0, y: Math.sin(h / 2), z: 0, w: Math.cos(h / 2) });
 
 export class HullBody {
+  /** Fitted equipment that occupies space, by mount. */
+  readonly parts = new Map<Mount, RAPIER.Collider>();
+
   constructor(readonly body: RAPIER.RigidBody, readonly colliders: RAPIER.Collider[]) {}
+
+  mountOf(c: RAPIER.Collider): Mount | null {
+    for (const [mount, own] of this.parts) if (own.handle === c.handle) return mount;
+    return null;
+  }
 
   get pos(): Vec2 {
     const t = this.body.translation();
@@ -108,24 +120,54 @@ export class PhysicsWorld {
     return new HullBody(body, colliders);
   }
 
+  /** Bolt a part's hit box onto a hull. */
+  addPart(hull: HullBody, rig: RigDef, f: Fitting): void {
+    const { half, depth } = PARTS[f.part].size;
+    const o = mountOffset(rig, f.mount);
+    const along = f.mount === 'left' || f.mount === 'right';
+    const out = depth / 2;
+    const desc = RAPIER.ColliderDesc.cuboid(along ? out : half, 0.4, along ? half : out)
+      .setTranslation(o.x + o.nx * out, 0, o.z + o.nz * out)
+      .setDensity(0).setFriction(0).setRestitution(0);
+    // A saw should bite and stay, so it must never bounce its target away.
+    if (f.part === 'saw') desc.setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min);
+    const c = this.world.createCollider(desc, hull.body);
+    hull.colliders.push(c);
+    hull.parts.set(f.mount, c);
+  }
+
+  removePart(hull: HullBody, mount: Mount): void {
+    const c = hull.parts.get(mount);
+    if (!c) return;
+    hull.parts.delete(mount);
+    hull.colliders.splice(hull.colliders.indexOf(c), 1);
+    this.world.removeCollider(c, true);
+  }
+
+  /** Nearest point of the target to one fitted part, if within the contact margin. */
+  partContact(hull: HullBody, mount: Mount, target: HullBody): Contact | null {
+    const c = hull.parts.get(mount);
+    return c ? closest([c], target.colliders, hull, target) : null;
+  }
+
   step(): void {
     this.world.step();
   }
 
   hullContact(a: HullBody, b: HullBody): Contact | null {
-    return closest(a.colliders, b.colliders);
+    return closest(a.colliders, b.colliders, a, b);
   }
 
   wallContact(a: HullBody): Contact | null {
-    return closest(a.colliders, this.walls);
+    return closest(a.colliders, this.walls, a, null);
   }
 
   rayHull(from: Vec2, dir: Vec2, length: number, target: HullBody): RayHit | null {
-    return cast(from, dir, length, target.colliders);
+    return cast(from, dir, length, target.colliders, target);
   }
 
   rayWall(from: Vec2, dir: Vec2, length: number): RayHit | null {
-    return cast(from, dir, length, this.walls);
+    return cast(from, dir, length, this.walls, null);
   }
 
   dispose(): void {
@@ -133,7 +175,17 @@ export class PhysicsWorld {
   }
 }
 
-function closest(as: RAPIER.Collider[], bs: RAPIER.Collider[]): Contact | null {
+/** Mount position on the hull edge with its outward normal, in hull space. Left is +x. */
+export function mountOffset(rig: RigDef, mount: Mount): { x: number; z: number; nx: number; nz: number } {
+  switch (mount) {
+    case 'front': return { x: 0, z: rig.half.z, nx: 0, nz: 1 };
+    case 'rear': return { x: 0, z: -rig.half.z, nx: 0, nz: -1 };
+    case 'left': return { x: rig.half.x, z: 0, nx: 1, nz: 0 };
+    case 'right': return { x: -rig.half.x, z: 0, nx: -1, nz: 0 };
+  }
+}
+
+function closest(as: RAPIER.Collider[], bs: RAPIER.Collider[], ha: HullBody, hb: HullBody | null): Contact | null {
   let best: Contact | null = null;
   for (const a of as) {
     for (const b of bs) {
@@ -144,18 +196,23 @@ function closest(as: RAPIER.Collider[], bs: RAPIER.Collider[]): Contact | null {
         distance: c.distance,
         point: { x: (c.point1.x + c.point2.x) / 2, z: (c.point1.z + c.point2.z) / 2 },
         normal: { x: c.normal1.x / n, z: c.normal1.z / n },
+        mountA: ha.mountOf(a), mountB: hb?.mountOf(b) ?? null,
       };
     }
   }
   return best;
 }
 
-function cast(from: Vec2, dir: Vec2, length: number, colliders: RAPIER.Collider[]): RayHit | null {
+function cast(from: Vec2, dir: Vec2, length: number, colliders: RAPIER.Collider[], hull: HullBody | null): RayHit | null {
   const ray = new RAPIER.Ray({ x: from.x, y: HULL_Y, z: from.z }, { x: dir.x, y: 0, z: dir.z });
   let best = Infinity;
+  let mount: Mount | null = null;
   for (const c of colliders) {
     const t = c.castRay(ray, length, true);
-    if (t >= 0 && t < best) best = t;
+    if (t >= 0 && t < best) {
+      best = t;
+      mount = hull?.mountOf(c) ?? null;
+    }
   }
-  return best === Infinity ? null : { distance: best, point: { x: from.x + dir.x * best, z: from.z + dir.z * best } };
+  return best === Infinity ? null : { distance: best, point: { x: from.x + dir.x * best, z: from.z + dir.z * best }, mount };
 }

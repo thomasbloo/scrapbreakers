@@ -1,7 +1,7 @@
 import { SIM, type PlayerRigId } from '../src/config/tuning';
 import type { Controller } from '../src/sim/ai';
 import { idleCommand, type Command } from '../src/sim/drive';
-import { Duel, type HitInfo, type SimEvent } from '../src/sim/duel';
+import { Duel, type DuelOptions, type HitInfo, type SimEvent } from '../src/sim/duel';
 
 /** An enemy that does nothing unless told to. */
 export class Puppet implements Controller {
@@ -11,9 +11,10 @@ export class Puppet implements Controller {
   }
 }
 
-export function setup(rig: PlayerRigId, foeAt: [x: number, z: number, heading: number] = [7, 0, -Math.PI / 2]) {
+export function setup(rig: PlayerRigId, foeAt: [x: number, z: number, heading: number] = [7, 0, -Math.PI / 2],
+  options: DuelOptions = {}) {
   const puppet = new Puppet();
-  const duel = new Duel(rig, { countdown: 0, enemy: puppet });
+  const duel = new Duel(rig, { countdown: 0, enemy: puppet, ...options });
   place(duel, 1, ...foeAt);
   return { duel, puppet };
 }

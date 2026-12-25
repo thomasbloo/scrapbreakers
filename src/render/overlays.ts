@@ -107,6 +107,9 @@ export function buildFan(inner: number, outer: number, halfDeg: number, color: T
 export const buildSlashFan = () => buildFan(0.7, BLADE.reach, BLADE.arcDeg / 2, new THREE.Vector3(1, 0.93, 0.7));
 export const buildHurtFan = () => buildFan(1.75, 2.35, 32, new THREE.Vector3(1, 0.16, 0.08));
 
+/** Danger zone on the Sidewinder's saw side. */
+export const buildSawFan = () => buildFan(1.0, 2.7, 62, new THREE.Vector3(1, 0.18, 0.08));
+
 export function blobTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;

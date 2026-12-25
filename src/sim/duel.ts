@@ -1,17 +1,18 @@
 import {
   ARENA, BLADE, BODY, BOOST_BUFFER, CANNON, CONTACT, MATCH, PRESS_BUFFER, RIGS, SIM, SPIKES, WALL,
-  type PlayerRigId, type RigId,
+  type PlayerRigId, type RigDef,
 } from '../config/tuning';
-import { RammerAI, type Controller } from './ai';
+import { ENEMY_PARTS, PART_RULES, SAW, fitRig, strip, type EnemyId, type Fitting, type PartId } from '../config/parts';
+import { RammerAI, SidewinderAI, type Controller } from './ai';
 import { idleCommand, stepDrive, type Command } from './drive';
 import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from './math';
-import { PhysicsWorld, type Contact } from './physics';
-import { Robot } from './robot';
+import { PhysicsWorld, mountOffset, type Contact } from './physics';
+import { Robot, type RobotPart } from './robot';
 import {
   bodyCheckDamage, hitSide, insideMargin, isFlank, spikeDamage, spikesBite, wallDamage, zoneScale, type HitSide,
 } from './rules';
 
-export type WeaponId = 'blade' | 'spikes' | 'cannon' | 'body' | 'wall' | 'zone';
+export type WeaponId = 'blade' | 'spikes' | 'saw' | 'cannon' | 'body' | 'wall' | 'zone';
 
 export interface HitInfo {
   target: 0 | 1;
@@ -25,6 +26,8 @@ export interface HitInfo {
   side: HitSide;
   /** Spikes that landed on a side or the rear for extra damage. */
   flank: boolean;
+  /** Equipment that took the hit, with the full damage it absorbed. */
+  part: { id: PartId; damage: number } | null;
   /** Closing speed for collisions. */
   speed: number;
   time: number;
@@ -34,6 +37,7 @@ export type SimEvent =
   | { type: 'count'; value: number }
   | { type: 'start' }
   | { type: 'hit'; hit: HitInfo }
+  | { type: 'partBroken'; robot: 0 | 1; part: PartId; mount: Fitting['mount']; at: Vec2 }
   | { type: 'thud'; point: Vec2; normal: Vec2; speed: number }
   | { type: 'slash'; robot: 0 | 1 }
   | { type: 'boost'; robot: 0 | 1 }
@@ -60,6 +64,8 @@ export interface DuelResult {
   bestImpact: { damage: number; speed: number } | null;
   /** The hit that ended it, for each destroyed robot. */
   finalHit: [HitInfo | null, HitInfo | null];
+  /** Enemy equipment at the instant the fight was decided. Later debris cannot change it. */
+  salvage: { part: PartId; intact: boolean }[];
 }
 
 export type Phase = 'countdown' | 'fight' | 'ko' | 'over';
@@ -68,7 +74,12 @@ export interface DuelOptions {
   seed?: number;
   countdown?: number;
   enemy?: Controller;
-  enemyRig?: RigId;
+  enemyRig?: EnemyId;
+  /** Give the enemy breakable, targetable equipment. Off for the single duel. */
+  salvage?: boolean;
+  enemyHp?: number;
+  playerHp?: number;
+  playerFittings?: Fitting[];
 }
 
 /** A complete, self-contained 1v1. Restarting means building a new one. */
@@ -100,12 +111,21 @@ export class Duel {
   constructor(playerRig: PlayerRigId, options: DuelOptions = {}) {
     this.rng = makeRng(options.seed ?? 1);
     this.countdown = options.countdown ?? MATCH.countdown;
-    this.enemy = options.enemy ?? new RammerAI();
-    const make = (id: RigId, index: 0 | 1) => {
+    const foeId = options.enemyRig ?? 'rammer';
+    this.enemy = options.enemy ?? (foeId === 'sidewinder' ? new SidewinderAI() : new RammerAI());
+    const make = (rig: RigDef, index: 0 | 1, fittings: Fitting[], breakable: boolean) => {
       const s = index === 0 ? -1 : 1;
-      return new Robot(RIGS[id], index, this.physics.addHull(RIGS[id], s * ARENA.spawnX, 0, -s * Math.PI / 2));
+      const hull = this.physics.addHull(rig, s * ARENA.spawnX, 0, -s * Math.PI / 2);
+      for (const f of fittings) this.physics.addPart(hull, rig, f);
+      return new Robot(rig, index, hull, fittings, breakable);
     };
-    this.robots = [make(playerRig, 0), make(options.enemyRig ?? 'rammer', 1)];
+    const gear = options.playerFittings ?? [];
+    const foeRig = { ...RIGS[foeId], hp: options.enemyHp ?? RIGS[foeId].hp };
+    this.robots = [
+      make(fitRig(RIGS[playerRig], gear), 0, gear, false),
+      make(foeRig, 1, options.salvage ? ENEMY_PARTS[foeId] : [], true),
+    ];
+    if (options.playerHp !== undefined) this.robots[0].hp = Math.min(options.playerHp, this.robots[0].rig.hp);
     if (this.countdown <= 0) this.phase = 'fight';
     else this.events.push({ type: 'count', value: Math.ceil(this.countdown) });
   }
@@ -157,6 +177,7 @@ export class Duel {
     this.resolveHullContact(before, live, dt);
     for (const r of this.robots) this.resolveWallContact(r, before[r.index], live);
     for (const r of this.robots) this.stepSlash(r, live, dt);
+    for (const r of this.robots) this.stepSaw(r, live, dt);
     this.stepProjectiles(live, dt);
 
     if (live) {
@@ -307,6 +328,10 @@ export class Duel {
     if (closing < BODY.minClosing) return;
     this.pairCooldown = BODY.pairCooldown;
 
+    // A running saw cuts instead of thumping: its own ticks do the damage.
+    const sawing = [a.partAt(c.mountA), b.partAt(c.mountB)].some((p, i) => p?.part === 'saw' && this.robots[i]!.sawRunning);
+    if (sawing && closing < SAW.breakSpeed) return;
+
     const bite: [boolean, boolean] = [this.bites(a, b, c, 1), this.bites(b, a, c, -1)];
     for (const r of this.robots) {
       r.lastImpactAt = this.time;
@@ -322,7 +347,8 @@ export class Duel {
       const scale = source.rig.spikeScale[flank ? 'flank' : 'front'];
       const bonus = spiked ? Math.round(spikeDamage(closing) * scale) : 0;
       const damage = bodyCheckDamage(closing, target.rig.mass, source.rig.mass) + bonus;
-      this.damage(target, source.index, spiked ? 'spikes' : 'body', damage, c.point, dir, closing, flank && scale > 1);
+      const part = target.partAt(target.index === 0 ? c.mountA : c.mountB);
+      this.damage(target, source.index, spiked ? 'spikes' : 'body', damage, c.point, dir, closing, { flank: flank && scale > 1, part });
       if (spiked) {
         this.pushRobot(target, dir, SPIKES.shove * clamp(source.rig.mass / target.rig.mass, 0.6, 1.6));
         target.stagger = SPIKES.stagger;
@@ -367,6 +393,18 @@ export class Duel {
     return -half + 2 * half * clamp((slashTime - BLADE.windup) / BLADE.sweep, 0, 1);
   }
 
+  /**
+   * Where the line between two robots meets the target. The sweep always comes
+   * from the same hand, so its first touch would clip a corner part even from a
+   * clean flank. Cutting the side that faces you makes position decide instead.
+   */
+  private facingPoint(from: Robot, to: Robot): Vec2 {
+    const d = { x: to.pos.x - from.pos.x, z: to.pos.z - from.pos.z };
+    const l = Math.hypot(d.x, d.z) || 1;
+    const ray = this.physics.rayHull(from.pos, { x: d.x / l, z: d.z / l }, l, to.hull);
+    return ray?.point ?? to.pos;
+  }
+
   private stepSlash(r: Robot, live: boolean, dt: number): void {
     if (r.slashTime < 0) return;
     const t0 = r.slashTime;
@@ -384,13 +422,41 @@ export class Duel {
         if (!hit) continue;
         r.slashHit = true;
         const tip = { x: Math.cos(angle), z: -Math.sin(angle) };
-        this.damage(foe, r.index, 'blade', BLADE.damage, hit.point, tip, 0);
+        const at = foe.parts.length ? this.facingPoint(r, foe) : hit.point;
+        const part = foe.partAt(hitSide(foe.pos, foe.heading, at));
+        this.damage(foe, r.index, 'blade', BLADE.damage, at, tip, 0, { part });
         this.pushRobot(foe, tip, BLADE.push * (10 / foe.rig.mass), 1.5);
         foe.stagger = Math.max(foe.stagger, BLADE.stagger);
         break;
       }
     }
     if (r.slashTime >= BLADE.windup + BLADE.sweep - 1e-6) r.slashTime = -1;
+  }
+
+  /** Saws bite at a fixed interval while they touch, never once per rendered frame. */
+  private stepSaw(r: Robot, live: boolean, dt: number): void {
+    const foe = this.robots[1 - r.index];
+    for (const p of r.parts) {
+      if (p.part !== 'saw' || !p.intact) continue;
+      p.cooldown = Math.max(0, p.cooldown - dt);
+      const c = r.sawRunning && !r.dead && live ? this.physics.partContact(r.hull, p.mount, foe.hull) : null;
+      p.biting = !!c && c.distance <= SAW.reach;
+      if (c && p.biting) this.gripWith(r, foe, dt);
+      if (!c || !p.biting || p.cooldown > SIM.dt / 2) continue;
+      p.cooldown = SAW.interval;
+      this.damage(foe, r.index, 'saw', SAW.damage, c.point, c.normal, 0, { part: foe.partAt(c.mountB) });
+    }
+  }
+
+  /** Teeth drag both robots toward a shared velocity, unless one of them is boosting. */
+  private gripWith(a: Robot, b: Robot, dt: number): void {
+    const dx = b.vel.x - a.vel.x;
+    const dz = b.vel.z - a.vel.z;
+    if (a.boosting || b.boosting || Math.hypot(dx, dz) > SAW.breakSpeed) return;
+    const k = 1 - Math.exp(-SAW.grip * dt);
+    const share = b.rig.mass / (a.rig.mass + b.rig.mass);
+    this.pushRobot(a, { x: dx, z: dz }, k * share);
+    this.pushRobot(b, { x: -dx, z: -dz }, k * (1 - share));
   }
 
   private stepProjectiles(live: boolean, dt: number): void {
@@ -402,7 +468,7 @@ export class Duel {
       const hull = this.physics.rayHull(p.pos, p.dir, step, target.hull);
       if (hull && (!wall || hull.distance <= wall.distance)) {
         if (live) {
-          this.damage(target, p.owner, 'cannon', p.aimed ? CANNON.damage : CANNON.tapDamage, hull.point, p.dir, 0);
+          this.damage(target, p.owner, 'cannon', p.aimed ? CANNON.damage : CANNON.tapDamage, hull.point, p.dir, 0, { part: target.partAt(hull.mount) });
           this.pushRobot(target, p.dir, CANNON.push);
         }
         this.events.push({ type: 'shotEnd', point: hull.point, wall: false });
@@ -441,22 +507,55 @@ export class Duel {
   }
 
   private damage(
-    target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number, flank = false,
+    target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number,
+    extra: { flank?: boolean; part?: RobotPart | null } = {},
   ): void {
     if (amount <= 0) return;
-    const hit = this.applyDamage(target, source, weapon, amount, point, dir, speed, flank);
-    if (target.index === 1 && speed > 0 && (!this.bestImpact || amount > this.bestImpact.damage)) {
-      if (source === 0) this.bestImpact = { damage: amount, speed };
+    const hit = this.applyDamage(target, source, weapon, amount, point, dir, speed, extra.flank, extra.part);
+    if (target.index === 1 && speed > 0 && (!this.bestImpact || hit.damage > this.bestImpact.damage)) {
+      if (source === 0) this.bestImpact = { damage: hit.damage, speed };
     }
     this.events.push({ type: 'hit', hit });
+    if (extra.part) this.checkPart(target, extra.part);
+  }
+
+  private checkPart(target: Robot, part: RobotPart): void {
+    if (part.durability <= 1e-6) this.breakPart(target, part);
+  }
+
+  breakPart(target: Robot, part: RobotPart): void {
+    if (!part.intact) return;
+    part.intact = false;
+    part.biting = false;
+    const at = this.partPosition(target, part);
+    this.physics.removePart(target.hull, part.mount);
+    target.rig = strip(target.rig, part.part);
+    this.events.push({ type: 'partBroken', robot: target.index, part: part.part, mount: part.mount, at });
+  }
+
+  partPosition(r: Robot, f: Fitting): Vec2 {
+    const o = mountOffset(r.rig, f.mount);
+    const n = forward(r.heading);
+    const x = o.x + o.nx * 0.3;
+    const z = o.z + o.nz * 0.3;
+    return { x: r.pos.x + n.x * z + n.z * x, z: r.pos.z + n.z * z - n.x * x };
   }
 
   private applyDamage(
     target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number, flank = false,
+    part: RobotPart | null = null,
   ): HitInfo {
+    const side = hitSide(target.pos, target.heading, point);
+    const struck = part && Number.isFinite(part.durability) ? { id: part.part, damage: amount } : null;
+    if (part && struck) {
+      part.durability -= amount;
+      amount *= PART_RULES.passThrough;
+    }
+    if (weapon !== 'zone' && target.partAt(side)?.part === 'plate') amount *= 1 - PART_RULES.plateReduction;
+
     const hit: HitInfo = {
       target: target.index, source, weapon, damage: amount, point, dir, speed, flank, time: this.time,
-      side: hitSide(target.pos, target.heading, point),
+      side, part: struck,
     };
     const tally = (this.taken[target.index][weapon] ??= { hits: 0, damage: 0 });
     tally.hits += 1;
@@ -490,6 +589,7 @@ export class Duel {
     this.result = {
       winner, by, time: this.time, hp: [this.robots[0].hp, this.robots[1].hp],
       taken: this.taken, bestImpact: this.bestImpact, finalHit: this.finalHit,
+      salvage: this.robots[1].parts.map((p) => ({ part: p.part, intact: p.intact })),
     };
   }
 

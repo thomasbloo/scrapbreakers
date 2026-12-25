@@ -1,6 +1,7 @@
 // Drives the production bundle in Chromium with real multi-touch.
 // Needs Playwright available globally or locally; it is not a project dependency.
-// Usage: npm run build && npm run smoke [-- outputDir]
+// Usage: npm run build && npm run smoke [-- outputDir [duel|trial]]
+// Naming a part runs only that half, so the two can run side by side.
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -16,6 +17,8 @@ try {
 }
 
 const out = process.argv[2] ?? 'test-results';
+const part = process.argv[3];
+if (part && part !== 'duel' && part !== 'trial') throw new Error(`Unknown part: ${part}`);
 if (!existsSync('dist/index.html')) throw new Error('Run npm run build first.');
 mkdirSync(out, { recursive: true });
 
@@ -34,6 +37,7 @@ const context = await browser.newContext({
   viewport: { width: 640, height: 360 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1,
 });
 const page = await context.newPage();
+page.setDefaultTimeout(8000);
 const problems = [];
 page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
 page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
@@ -68,10 +72,7 @@ const until = async (test, ms = 15000) => {
   return null;
 };
 
-try {
-  await page.goto(url);
-  await page.waitForSelector('#menu:not([hidden])', { timeout: 30000 });
-  await page.waitForTimeout(500);
+async function duelChecks() {
   await shot('menu');
   check('starts on Gladiator', (await state()).rig === 'gladiator');
   const hints = [];
@@ -88,7 +89,7 @@ try {
 
   // Handbrake rig: independent thumbs.
   await page.tap('[data-rig=juggernaut]');
-  await page.tap('#fight');
+  await page.tap('#duel');
   await page.waitForTimeout(700);
   await shot('countdown');
   const primary = await centre('primary');
@@ -139,7 +140,7 @@ try {
 
   // Gunner: tap, then hold and drag.
   await page.tap('[data-rig=gunner]');
-  await page.tap('#fight');
+  await page.tap('#duel');
   await until((s) => s.phase === 'fight' && s.robots.length > 0);
   const gun = await centre('primary');
   await page.waitForTimeout(500);
@@ -167,7 +168,7 @@ try {
     await page.waitForTimeout(120);
     await page.tap('#pause');
     await page.tap('#quit');
-    await page.tap('#fight');
+    await page.tap('#duel');
   }
   const fresh = await state();
   check('ten restarts leave one clean fight', fresh.phase === 'countdown' && fresh.robots[0].hp === 85 && fresh.time === 0);
@@ -177,6 +178,83 @@ try {
   const t1 = await state();
   const rate = (t1.time - t0.time) / ((Date.now() - w0) / 1000);
   check('no second game loop after restarts', rate < 1.15, `${rate.toFixed(2)}x real time`);
+  await page.tap('#pause');
+  await page.tap('#quit');
+}
+
+async function trialChecks() {
+  // A whole trial: salvage, preview, mount choice, undo, broken parts, summary.
+  const inside = (selector) => page.evaluate((q) => [...document.querySelectorAll(q)].filter((e) => {
+    const r = e.getBoundingClientRect();
+    return r.width && (r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5);
+  }).length, selector);
+  const win = async (broken) => {
+    await until((s) => s.phase === 'fight');
+    await page.waitForTimeout(400);
+    await page.evaluate((b) => window.finishFight(0, b), broken);
+  };
+  await page.tap('[data-rig=gladiator]');
+  await page.tap('#fight');
+  let s = await state();
+  check('trial opens against the Rammer with two targets', s.enemy === 'rammer' && s.parts.length === 2 && await page.locator('#foe-parts div').count() === 2);
+  await win(0);
+  s = await until((x) => x.mode === 'salvage');
+  check('a win goes straight to salvage', s !== null);
+  await page.waitForTimeout(700);
+  await shot('salvage');
+  check('both surviving parts and scrap are offered', await page.locator('.offer').count() === 3);
+  check('salvage fits 640 x 360', await inside('#salvage button, #stats, #salvage-next') === 0);
+  await page.tap('[data-offer=scrap]');
+  check('looking at an offer commits nothing', (await state()).trial.scrap === 0);
+  await page.tap('[data-offer=spikes]');
+  await page.tap('#salvage-go');
+  check('fitting is one tap', (await state()).trial.fittings.length === 1);
+  await page.tap('#salvage-undo');
+  check('undo takes it off again', (await state()).trial.fittings.length === 0);
+  await page.tap('[data-offer=spikes]');
+  await page.tap('#salvage-go');
+  await page.waitForTimeout(500);
+  await shot('salvage-fitted');
+  await page.tap('#salvage-go');
+  s = await until((x) => x.phase === 'fight');
+  check('fight 2 is the Sidewinder and the part is fitted', s.enemy === 'sidewinder' && s.trial.index === 1 && s.trial.fittings[0].part === 'spikes');
+  await page.waitForTimeout(1200);
+  await shot('sidewinder');
+  await win(1);
+  await until((x) => x.mode === 'salvage');
+  check('a destroyed saw is not offered', await page.locator('[data-offer=saw]').count() === 0 && await page.isVisible('.gone'));
+  await page.tap('[data-offer=plate]');
+  check('plate offers its free mounts', await page.locator('#mounts button').count() === 3);
+  await page.tap('#mounts [data-mount=right]');
+  await page.waitForTimeout(700);
+  await shot('salvage-mounts');
+  await page.tap('#salvage-go');
+  await page.tap('#salvage-go');
+  s = await until((x) => x.phase === 'fight');
+  check('fight 3 is the Mauler', s.enemy === 'mauler');
+  await page.waitForTimeout(900);
+  await shot('mauler');
+  await win(0);
+  s = await until((x) => x.mode === 'result');
+  await page.waitForTimeout(200);
+  check('third win ends the trial', s?.trial.phase === 'won' && await page.textContent('#verdict') === 'Trial won');
+  check('trial summary fits', await inside('#result button, #figures') === 0);
+  await shot('trial-won');
+  await page.tap('#rematch');
+  s = await state();
+  check('New trial starts clean', s.trial.index === 0 && s.trial.fittings.length === 0 && s.robots[0].hp === 110);
+  await until((x) => x.phase === 'fight');
+  await page.evaluate(() => window.finishFight(1));
+  s = await until((x) => x.mode === 'result');
+  check('a loss ends the trial', s?.trial.phase === 'lost');
+}
+
+try {
+  await page.goto(`${url}?debug`);
+  await page.waitForSelector('#menu:not([hidden])', { timeout: 30000 });
+  await page.waitForTimeout(500);
+  if (part !== 'trial') await duelChecks();
+  if (part !== 'duel') await trialChecks();
   check('no errors and no external requests', problems.length === 0, problems.slice(0, 3).join(' | '));
 } finally {
   await browser.close();
