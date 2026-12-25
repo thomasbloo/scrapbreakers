@@ -2,7 +2,7 @@ import { drawMap } from '../src/ui/map';
 import { describe, expect, it } from 'vitest';
 import { ARENAS } from '../src/config/arenas';
 import { MODS, MOD_IDS, MOD_RULES } from '../src/config/mods';
-import { PARTS, PART_IDS, PART_RULES, STOCK, powerUsed, type PartId } from '../src/config/parts';
+import { CHASSIS_IDS, PARTS, PART_IDS, PART_RULES, STOCK, powerUsed, type PartId } from '../src/config/parts';
 import { RUN, THREAT } from '../src/config/run';
 import { BOSSES, PLAYER_RIGS, RIGS } from '../src/config/tuning';
 import { encountersFor, specsFor } from '../src/run/encounters';
@@ -270,10 +270,11 @@ describe('shop', () => {
     expect(open).toEqual([2, 4, 9, 12, 15]);
   });
 
-  it('stocks three different parts and one modifier not yet owned', () => {
+  it('stocks three different parts, one for the chassis, and one modifier not yet owned', () => {
     for (let seed = 0; seed < 40; seed++) {
       const { shop, mods } = rich(200, seed).state;
-      expect(new Set(shop!.parts).size).toBe(RUN.shopParts);
+      expect(new Set(shop!.parts).size).toBe(RUN.shopParts + RUN.shopChassis);
+      expect(shop!.parts.filter((p) => CHASSIS_IDS.includes(p!))).toHaveLength(RUN.shopChassis);
       expect(mods).not.toContain(shop!.mod);
     }
   });

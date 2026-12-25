@@ -4,7 +4,7 @@ import {
 } from '../config/tuning';
 import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
 import { MOD_RULES, type ModId } from '../config/mods';
-import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, isArmed, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
+import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, isArmed, isOutside, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { makeController, steerClear, type Controller, type Target } from './ai';
 import { idleAction, idleCommand, stepDrive, type ActionInput, type Command } from './drive';
 import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from './math';
@@ -209,7 +209,7 @@ export class Duel {
       const k = this.arena.scale;
       const hull = this.physics.addHull(rig, at.x * k, at.z * k, index === 0 ? Math.PI / 2 : at.z ? headingOf(-at.x, -at.z) : -Math.PI / 2);
       // An opponent's gear must be hittable wherever it hangs.
-      for (const f of fittings) this.physics.addPart(hull, rig, f, wear === 'loot' || PARTS[f.part].solid);
+      for (const f of fittings.filter(isOutside)) this.physics.addPart(hull, rig, f, wear === 'loot' || PARTS[f.part].solid);
       return new Robot(rig, index, index === 0 ? 0 : this.freeForAll ? index : 1, hull, fittings, wear);
     };
     const gear = options.playerFittings ?? STOCK[playerRig];
@@ -524,6 +524,7 @@ export class Duel {
 
   private pushRobot(r: Robot, dir: Vec2, speed: number, spin = 0): void {
     if (r.out) return;
+    speed *= r.rig.drive?.push ?? 1;
     r.vel = { x: r.vel.x + dir.x * speed, z: r.vel.z + dir.z * speed };
     r.omega += spin;
     r.hull.setVelocity(r.vel.x + r.carry.x, r.vel.z + r.carry.z, r.omega);
@@ -571,7 +572,7 @@ export class Duel {
       const flank = !!spiked && isFlank(target.heading, { x: -dir.x, z: -dir.z });
       const scale = source.rig.spikeScale[flank ? 'flank' : 'front'];
       const bonus = spiked ? Math.round(spikeDamage(closing) * scale) : 0;
-      const damage = bodyCheckDamage(closing, target.rig.mass, source.rig.mass) + bonus;
+      const damage = bodyCheckDamage(closing, target.rig.mass, source.rig.mass * (source.rig.drive?.ram ?? 1)) + bonus;
       const part = target.partAt(mount);
       this.damage(target, source.index, spiked ? 'spikes' : 'body', damage, c.point, dir, closing, { flank: flank && scale > 1, part });
       if (spiked) {

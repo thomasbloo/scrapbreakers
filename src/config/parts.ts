@@ -1,10 +1,17 @@
 // Equipment and mounts. Units as in tuning.ts.
-import { RIGS, type EnemyId, type PlayerRigId, type PrimaryKind, type RigDef } from './tuning';
+import { PLAIN_DRIVE, RIGS, type DriveKit, type EnemyId, type PlayerRigId, type PrimaryKind, type RigDef } from './tuning';
 
-export type Mount = 'front' | 'left' | 'right' | 'roof' | 'rear';
+export type Mount = 'front' | 'left' | 'right' | 'roof' | 'rear'
+  /** Part of the chassis: nothing can hit them. */
+  | 'wheels' | 'engine';
+/** Places on the outside of the hull. */
 export const MOUNTS: Mount[] = ['front', 'left', 'right', 'roof', 'rear'];
+export const CHASSIS: Mount[] = ['wheels', 'engine'];
+export const SLOTS: Mount[] = [...MOUNTS, ...CHASSIS];
+export const isOutside = (f: { mount: Mount }): boolean => !CHASSIS.includes(f.mount);
 export type PartId = 'spikes' | 'swing' | 'saw' | 'cannon' | 'piston' | 'magnet' | 'mines' | 'plate' | 'coil' | 'afterburner'
   | 'flamer' | 'flail' | 'repair'
+  | 'grips' | 'drifters' | 'tracks' | 'generator' | 'turbo' | 'torque'
   /** Boss machinery. Never on a player's rig. */
   | 'motor' | 'drum' | 'rotor';
 
@@ -28,6 +35,8 @@ export interface PartDef {
   loot?: PartId | null;
   /** Overrides the usual durability. */
   durability?: number;
+  /** Wheels and engines: what they do to driving. */
+  drive?: Partial<DriveKit> & { speed?: number; turn?: number; recharge?: number };
 }
 
 const SIDES: Mount[] = ['left', 'right'];
@@ -101,6 +110,36 @@ export const PARTS: Record<PartId, PartDef> = {
     effect: 'Automatic. After 4 seconds unhurt it mends the hull, up to 24 a fight.',
     size: { half: 0.45, depth: 0.5 }, solid: true,
   },
+  grips: {
+    id: 'grips', name: 'Grip tyres', mounts: ['wheels'], mass: 1, power: 0, action: null, price: BASIC,
+    effect: 'Stops short, corners tight and ignores oil. Slightly slower.',
+    size: { half: 0, depth: 0 }, solid: false, drive: { grip: 2.2, brake: 1.6, accel: 1.2, sure: true, speed: 0.95 },
+  },
+  drifters: {
+    id: 'drifters', name: 'Drift tyres', mounts: ['wheels'], mass: 0, power: 0, action: null, price: BASIC,
+    effect: 'Faster, but it slides. Swing the nose round while you keep going sideways.',
+    size: { half: 0, depth: 0 }, solid: false, drive: { grip: 0.24, brake: 0.7, speed: 1.1, turn: 1.15 },
+  },
+  tracks: {
+    id: 'tracks', name: 'Tracks', mounts: ['wheels'], mass: 4, power: 0, action: null, price: ADVANCED,
+    effect: 'Shoves and magnets barely move you, and oil is no trouble. Heavy.',
+    size: { half: 0, depth: 0 }, solid: false, drive: { push: 0.35, grip: 1.6, sure: true, turn: 1.1 },
+  },
+  generator: {
+    id: 'generator', name: 'Generator', mounts: ['engine'], mass: 2, power: 0, action: null, price: ADVANCED,
+    effect: 'Raises your power limit from 8 to 11.',
+    size: { half: 0.4, depth: 0.5 }, solid: false,
+  },
+  turbo: {
+    id: 'turbo', name: 'Turbo', mounts: ['engine'], mass: 1, power: 0, action: null, price: ADVANCED,
+    effect: 'Boost is ready again in 1.6 seconds, not 2.4. Pulls away more slowly.',
+    size: { half: 0.4, depth: 0.5 }, solid: false, drive: { recharge: 0.67, accel: 0.75 },
+  },
+  torque: {
+    id: 'torque', name: 'Tug motor', mounts: ['engine'], mass: 2, power: 0, action: null, price: BASIC,
+    effect: 'Full speed in half the time, and your rams land as if you were heavier.',
+    size: { half: 0.4, depth: 0.5 }, solid: false, drive: { accel: 2, ram: 1.4 },
+  },
   motor: {
     id: 'motor', name: 'Intake motor', mounts: [], mass: 0, power: 0, action: null, price: 0,
     effect: 'Drives the Harvester. A surviving one makes a magnet.',
@@ -118,6 +157,9 @@ export const PARTS: Record<PartId, PartDef> = {
 };
 /** Everything a player can own. */
 export const PART_IDS = (Object.keys(PARTS) as PartId[]).filter((p) => PARTS[p].mounts.length > 0);
+/** What bolts to the outside, and what changes the chassis itself. */
+export const GEAR_IDS = PART_IDS.filter((p) => MOUNTS.includes(PARTS[p].mounts[0]!));
+export const CHASSIS_IDS = PART_IDS.filter((p) => CHASSIS.includes(PARTS[p].mounts[0]!));
 
 export const PART_RULES = {
   durability: 75,
@@ -128,6 +170,7 @@ export const PART_RULES = {
   /** With nothing bolted to the side that was hit, this much of it shakes the roof. */
   roofShare: 0.75,
   powerCapacity: 8,
+  generatorPower: 3,
   maxActions: 2,
   maxSpares: 3,
   resale: 0.4,
@@ -164,14 +207,22 @@ export function fitRig(id: PlayerRigId, fittings: Fitting[]): RigDef {
   const mass = bareMass(id) + massOf(fittings);
   const scale = Math.min(1.15, Math.max(0.75, Math.sqrt(rig.mass / mass)));
   const burners = fittings.filter((f) => f.part === 'afterburner').length;
+  const kits = fittings.flatMap((f) => PARTS[f.part].drive ?? []);
+  const all = (key: 'accel' | 'brake' | 'grip' | 'push' | 'ram' | 'speed' | 'turn' | 'recharge') => kits.reduce((k, d) => k * (d[key] ?? 1), 1);
+  const drive: DriveKit | undefined = kits.length ? {
+    ...PLAIN_DRIVE, accel: all('accel'), brake: all('brake'), grip: all('grip'), push: all('push'), ram: all('ram'), sure: kits.some((d) => d.sure),
+  } : undefined;
   return {
-    ...rig, mass, maxSpeed: rig.maxSpeed * scale, turnDeg: rig.turnDeg * scale,
+    ...rig, ...(drive && { drive }), mass, maxSpeed: rig.maxSpeed * scale * all('speed'), turnDeg: rig.turnDeg * scale * all('turn'),
     spikes: fittings.some((f) => f.part === 'spikes'),
-    boost: { ...rig.boost, duration: rig.boost.duration + burners * PART_RULES.afterburnerBoost },
+    boost: { ...rig.boost, duration: rig.boost.duration + burners * PART_RULES.afterburnerBoost, cooldown: rig.boost.cooldown * all('recharge') },
   };
 }
 
 export const powerUsed = (fittings: Fitting[]): number => fittings.reduce((s, f) => s + PARTS[f.part].power, 0);
+
+export const powerLimit = (fittings: Fitting[]): number =>
+  PART_RULES.powerCapacity + (fittings.some((f) => f.part === 'generator') ? PART_RULES.generatorPower : 0);
 
 /** What the action buttons do, in button order: the big one first. */
 export function actionsOf(rig: RigDef, fittings: Fitting[]): { kind: PrimaryKind; fitting: Fitting | null }[] {

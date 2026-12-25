@@ -1,5 +1,5 @@
 import { MODS, MOD_IDS, MOD_RULES, type ModId } from '../config/mods';
-import { PARTS, PART_IDS, PREFERENCE, STOCK, fitRig, isArmed, type Fitting, type Mount, type PartId } from '../config/parts';
+import { CHASSIS_IDS, GEAR_IDS, PARTS, PREFERENCE, STOCK, fitRig, isArmed, type Fitting, type Mount, type PartId } from '../config/parts';
 import { RUN } from '../config/run';
 import { RIGS, type PlayerRigId, type RigDef } from '../config/tuning';
 import { encountersFor, stream, type Encounter } from './encounters';
@@ -338,7 +338,8 @@ export class Run {
     const rng = stream(s.seed, s.fight, 10 + rerolls);
     const owned = [...s.loadout.spares, ...s.loadout.fittings.map((f) => f.part)];
     // Things you lack come up first, but a second gun is a fair buy too.
-    const parts = PART_IDS.map((p) => ({ p, k: rng() + (owned.includes(p) ? 0.6 : 0) })).sort((a, b) => a.k - b.k).slice(0, RUN.shopParts).map((x) => x.p);
+    const deal = (from: PartId[], n: number) => from.map((p) => ({ p, k: rng() + (owned.includes(p) ? 0.6 : 0) })).sort((a, b) => a.k - b.k).slice(0, n).map((x) => x.p);
+    const parts = [...deal(GEAR_IDS, RUN.shopParts), ...deal(CHASSIS_IDS, RUN.shopChassis)];
     const mods = MOD_IDS.filter((m) => !s.mods.includes(m));
     return { parts, mod: mods.length ? mods[Math.floor(rng() * mods.length)]! : null, rerolls };
   }

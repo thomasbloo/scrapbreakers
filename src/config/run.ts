@@ -19,7 +19,8 @@ export const RUN = {
   /** Putting one broken part back in order. */
   mendPrice: 10,
   reroll: [5, 10, 15],
-  shopParts: 3,
+  /** On the shelf at a service stop: things to bolt on, then wheels or an engine. */
+  shopParts: 3, shopChassis: 1,
   modChoices: 3,
   /** Paid instead of a modifier once every one is owned. */
   noModScrap: 25,

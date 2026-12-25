@@ -29,9 +29,27 @@ export interface RigDef {
   armor?: Partial<Record<'front' | 'left' | 'right' | 'rear', number>>;
   /** Share of cannon damage a bullet screen on the nose stops. */
   screen?: number;
+  /** What fitted wheels and engine do. Missing on a plain chassis. */
+  drive?: DriveKit;
   signature: string;
   hint: string;
 }
+
+/** Multipliers on ordinary driving. */
+export interface DriveKit {
+  accel: number;
+  brake: number;
+  /** How fast a sideways slide dies. */
+  grip: number;
+  /** How far shoves and pulls move it. */
+  push: number;
+  /** How heavy it feels to whoever it rams. */
+  ram: number;
+  /** Oil makes no difference. */
+  sure: boolean;
+}
+
+export const PLAIN_DRIVE: DriveKit = { accel: 1, brake: 1, grip: 1, push: 1, ram: 1, sure: false };
 
 export const RIGS: Record<RigId, RigDef> = {
   gladiator: {

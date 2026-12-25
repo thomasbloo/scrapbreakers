@@ -1,13 +1,13 @@
 import { ARENAS } from '../config/arenas';
 import { MODS, MOD_RULES, type ModId } from '../config/mods';
-import { INTRO, PARTS, type Fitting, type Mount } from '../config/parts';
+import { INTRO, PARTS, isOutside, type Fitting, type Mount } from '../config/parts';
 import { RUN } from '../config/run';
 import { encounterName, gearOf, type Encounter } from '../run/encounters';
 import type { Plan } from '../run/garage';
 import type { Run } from '../run/run';
 import { $ } from './hud';
 import { drawMap } from './map';
-import { controlsLine, mountChips, statRows } from './stats';
+import { MOUNT_NAMES, controlsLine, mountChips, statRows } from './stats';
 
 export interface StopHooks {
   /** Redraw the rig, with one mount lit. */
@@ -158,7 +158,7 @@ export class StopScreen {
       b.disabled = price === null;
     };
     shop.parts.forEach((part, index) => {
-      if (part) cell(part, PARTS[part].name, `${PARTS[part].power} power, ${PARTS[part].mass} weight`, PARTS[part].price, { kind: 'part', index, mount: r.bestSpot(part) });
+      if (part) cell(part, PARTS[part].name, `${isOutside({ mount: PARTS[part].mounts[0]! }) ? `${PARTS[part].power} power` : MOUNT_NAMES[PARTS[part].mounts[0]!]}, ${PARTS[part].mass} weight`, PARTS[part].price, { kind: 'part', index, mount: r.bestSpot(part) });
       else cell(`sold${index}`, 'Sold', 'Shelf is empty', null, { kind: 'part', index, mount: 'store' });
     });
     if (shop.mod) cell('mod', MODS[shop.mod].name, 'Modifier', MOD_RULES.price, { kind: 'mod' });

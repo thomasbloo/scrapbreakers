@@ -1,4 +1,4 @@
-import { PARTS, PART_RULES, actionsOf, ownDurability, type Fitting, type Mount, type PartId } from '../config/parts';
+import { PARTS, PART_RULES, actionsOf, isOutside, ownDurability, type Fitting, type Mount, type PartId } from '../config/parts';
 import { CANNON, type PrimaryKind, type RigDef } from '../config/tuning';
 import type { Vec2 } from './math';
 import type { HullBody } from './physics';
@@ -54,6 +54,7 @@ const toughness = (part: PartId, wear: Wear): number =>
   (wear === 'none' ? Infinity : wear === 'own' ? ownDurability(part) : PARTS[part].durability ?? PART_RULES.durability);
 
 export class Robot {
+  /** Everything on the outside. Wheels and engines only show in `rig`. */
   readonly parts: RobotPart[];
   /** Buttons in order, at most two. */
   readonly actions: Action[];
@@ -115,9 +116,9 @@ export class Robot {
   intake: { on: boolean; half: number } | null = null;
 
   constructor(
-    public rig: RigDef, readonly index: number, readonly team: number, readonly hull: HullBody, fittings: Fitting[] = [], wear: Wear = 'none',
+    public rig: RigDef, readonly index: number, readonly team: number, readonly hull: HullBody, readonly fittings: Fitting[] = [], wear: Wear = 'none',
   ) {
-    this.parts = fittings.map((f) => ({
+    this.parts = fittings.filter(isOutside).map((f) => ({
       part: f.part, mount: f.mount, durability: toughness(f.part, wear), full: toughness(f.part, wear), intact: true,
       cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, struck: [],
       turret: hull.heading, ammo: CANNON.magazine, reload: 0, aiming: false, charge: 0, held: false, heat: 0,

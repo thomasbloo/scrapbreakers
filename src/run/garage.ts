@@ -1,5 +1,5 @@
 import {
-  PARTS, PART_RULES, actionsOf, powerUsed, resale, type Fitting, type Mount, type PartId,
+  PARTS, PART_RULES, actionsOf, powerLimit, powerUsed, resale, type Fitting, type Mount, type PartId,
 } from '../config/parts';
 import { RIGS, type PlayerRigId } from '../config/tuning';
 
@@ -26,11 +26,13 @@ function budget(rig: PlayerRigId, next: Fitting[], added: Fitting): Plan | null 
   const others = next.filter((f) => f !== added);
   const def = PARTS[added.part];
 
-  const over = powerUsed(next) - PART_RULES.powerCapacity;
+  const limit = powerLimit(next);
+  const over = powerUsed(next) - limit;
   if (over > 0) {
     // The least costly part that frees enough.
     const drop = others.filter((f) => PARTS[f.part].power >= over).sort((a, b) => PARTS[a.part].power - PARTS[b.part].power)[0];
-    const free = PART_RULES.powerCapacity - powerUsed(others);
+    const free = limit - powerUsed(others);
+    if (!def.power) return no(`Leaves only ${limit} power for parts that need ${powerUsed(next)}. ${drop ? `Take off the ${lower(drop.part)} first.` : 'Take off two parts first.'}`, drop?.mount ?? null);
     return no(`Needs ${def.power} power, only ${free} free. ${drop ? `Take off the ${lower(drop.part)} first.` : 'Take off two parts first.'}`,
       drop?.mount ?? null);
   }
@@ -89,10 +91,18 @@ export function mend(rig: PlayerRigId, from: Loadout, index: number): Plan {
   return back?.ok ? back : store(rest, f.part);
 }
 
+/** The rig without one part, unless the rest lives off its power. */
+export function without(from: Loadout, mount: Mount): Plan {
+  if (!from.fittings.some((x) => x.mount === mount)) return no('Nothing fitted there.');
+  const fittings = from.fittings.filter((x) => x.mount !== mount);
+  const [need, limit] = [powerUsed(fittings), powerLimit(fittings)];
+  if (need > limit) return no(`Your other parts need ${need} power, and without this there is only ${limit}.`);
+  return { ok: true, loadout: { ...from, fittings }, displaced: null };
+}
+
 export function takeOff(from: Loadout, mount: Mount): Plan {
-  const f = from.fittings.find((x) => x.mount === mount);
-  if (!f) return no('Nothing fitted there.');
-  return store({ ...from, fittings: from.fittings.filter((x) => x !== f) }, f.part);
+  const rest = without(from, mount);
+  return rest.ok ? store(rest.loadout, from.fittings.find((x) => x.mount === mount)!.part) : rest;
 }
 
 export function sellSpare(from: Loadout, index: number): Plan {
@@ -105,10 +115,8 @@ export function sellSpare(from: Loadout, index: number): Plan {
 }
 
 export function sellFitted(from: Loadout, mount: Mount): Plan {
-  const f = from.fittings.find((x) => x.mount === mount);
-  if (!f) return no('Nothing fitted there.');
-  return {
-    ok: true, displaced: null,
-    loadout: { ...from, fittings: from.fittings.filter((x) => x !== f), scrap: from.scrap + resale(f.part) },
-  };
+  const rest = without(from, mount);
+  if (!rest.ok) return rest;
+  const { part } = from.fittings.find((x) => x.mount === mount)!;
+  return { ...rest, loadout: { ...rest.loadout, scrap: from.scrap + resale(part) } };
 }

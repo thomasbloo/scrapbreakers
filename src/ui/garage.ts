@@ -1,8 +1,8 @@
 import {
-  MOUNTS, PARTS, PART_IDS, PART_RULES, STOCK, powerUsed, resale, type Fitting, type Mount, type PartId,
+  PARTS, PART_IDS, PART_RULES, SLOTS, STOCK, isOutside, powerLimit, powerUsed, resale, type Fitting, type Mount, type PartId,
 } from '../config/parts';
 import { RIGS, type PlayerRigId } from '../config/tuning';
-import { fitSpare, move, place, sellFitted, sellSpare, takeOff, type Loadout, type Plan } from '../run/garage';
+import { fitSpare, move, place, sellFitted, sellSpare, takeOff, without, type Loadout, type Plan } from '../run/garage';
 import type { Run } from '../run/run';
 import { $ } from './hud';
 import { MOUNT_NAMES, controlsLine, statRows } from './stats';
@@ -140,16 +140,16 @@ export class GarageScreen {
       b.addEventListener('click', () => this.pick(slot));
       sockets.append(b);
     };
-    for (const m of MOUNTS) {
+    for (const m of SLOTS) {
       const f = l.fittings.find((x) => x.mount === m);
       const gone = !f && l.broken.some((x) => x.mount === m);
-      cell(m, MOUNT_NAMES[m], f ? PARTS[f.part].name.replace('Burst cannon', 'Cannon') : gone ? 'Broken off' : 'Empty', !f);
+      cell(m, MOUNT_NAMES[m], f ? PARTS[f.part].name.replace('Burst cannon', 'Cannon') : gone ? 'Broken off' : isOutside({ mount: m }) ? 'Empty' : 'Standard', !f);
     }
     if (t) cell('storage', 'Storage', `${l.spares.length} of ${PART_RULES.maxSpares}`, !l.spares.length);
-    else {
+    {
       const p = document.createElement('div');
       p.className = 'socket meter';
-      p.innerHTML = `<small>Power</small><b>${powerUsed(l.fittings)} of ${PART_RULES.powerCapacity}</b>`;
+      p.innerHTML = `<small>Power</small><b>${powerUsed(l.fittings)} of ${powerLimit(l.fittings)}</b>`;
       sockets.append(p);
     }
 
@@ -157,6 +157,8 @@ export class GarageScreen {
     const list = $('choices');
     list.innerHTML = '';
     const items = this.items();
+    const many = items.length > 4;
+    list.classList.toggle('many', many);
     for (const i of items) {
       const part = this.partOf(i);
       const b = document.createElement('button');
@@ -167,7 +169,7 @@ export class GarageScreen {
       const plan = this.slot === 'storage' ? null : this.planFor(i, this.slot);
       b.classList.toggle('no', !!plan && !plan.ok);
       const where = i.from !== 'rig' ? '' : i.mount === this.slot ? 'Fitted' : `From ${MOUNT_NAMES[i.mount].toLowerCase()}`;
-      b.innerHTML = `<b>${PARTS[part].name}</b><span>${where || `${PARTS[part].power} power, ${PARTS[part].mass} weight`}</span>`;
+      b.innerHTML = `<b>${PARTS[part].name}</b><span>${where || (many ? `${PARTS[part].power} power` : `${PARTS[part].power} power, ${PARTS[part].mass} weight`)}</span>`;
       b.addEventListener('click', () => this.choose(i));
       list.append(b);
     }
@@ -237,14 +239,14 @@ export class GarageScreen {
         const taken = l.fittings.some((f) => f.mount === mount);
         act('fit', `${item.from === 'rig' ? 'Move' : taken ? 'Swap' : 'Fit'} to ${where}`, plan, true);
       } else if (item.from === 'rig') {
-        const off = this.run ? takeOff(l, item.mount) : { ok: true as const, displaced: null, loadout: { ...l, fittings: l.fittings.filter((f) => f.mount !== item.mount) } };
+        const off = this.run ? takeOff(l, item.mount) : without(l, item.mount);
         act('off', this.run ? 'Store' : 'Take off', off);
         if (!off.ok) note = off.reason;
       }
       if (this.run && item.from !== 'shelf' && !(item.from === 'rig' && item.mount !== slot)) {
         act('sell', `Sell for ${resale(part)}`, item.from === 'spare' ? sellSpare(l, item.index) : sellFitted(l, item.mount));
       }
-    } else if (slot !== 'storage') note = l.broken.some((f) => f.mount === slot) ? 'This one broke off. Mend it at a service stop, or fit something else.' : 'Empty socket.';
+    } else if (slot !== 'storage') note = l.broken.some((f) => f.mount === slot) ? 'This one broke off. Mend it at a service stop, or fit something else.' : isOutside({ mount: slot }) ? 'Empty socket.' : `Standard ${slot}. Service stops sell others.`;
     else if (l.broken.length) note = 'Broken parts take no space. A service stop mends them.';
     $('garage-note').textContent = note;
     $('garage-note').classList.toggle('bad', bad);

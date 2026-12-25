@@ -207,14 +207,14 @@ export class View {
     const crowded = duel.robots.length > 2;
     this.actors = duel.robots.map((r) => {
       // The single duel has no breakable parts, but its enemy should look the same.
-      const gear = r.index > 0 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.parts;
+      const gear = r.index > 0 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.fittings;
       const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : []);
       const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
       const marker = r.index > 0 ? enemyMarker(crowded) : playerMarker();
       this.scene.add(model.root, shadow, marker);
       return {
         model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, spin: 0,
-        arms: gear.map((f) => ({ angle: chained(f.part) ? MOUNT_YAW[f.mount] : armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
+        arms: model.parts.map(({ fitting: f }) => ({ angle: chained(f.part) ? MOUNT_YAW[f.mount] : armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
         bar: marker.getObjectByName('fill') as THREE.Mesh | undefined ?? null,
       };
     });
@@ -365,7 +365,7 @@ export class View {
       const root = this.showcase.root;
       if (h) {
         // Bring the mount round to face the camera, a little off square.
-        const face = { front: 0.6, roof: 0.6, left: -Math.PI / 2 + 0.5, right: Math.PI / 2 - 0.5, rear: Math.PI - 0.6 }[h];
+        const face = { front: 0.6, roof: 0.6, left: -Math.PI / 2 + 0.5, right: Math.PI / 2 - 0.5, rear: Math.PI - 0.6, wheels: -Math.PI / 2 + 0.4, engine: Math.PI - 0.7 }[h];
         root.rotation.y += wrapAngle(face - root.rotation.y) * (1 - Math.exp(-6 * dt));
       } else if (!this.reducedMotion) root.rotation.y += dt * 0.35;
       for (const p of this.showcase.parts) {

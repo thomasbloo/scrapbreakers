@@ -67,6 +67,49 @@ function wheelGeometry(width: number): THREE.BufferGeometry {
   });
 }
 
+type Tyre = 'plain' | 'grips' | 'drifters' | 'tracks';
+
+function tyreGeometry(kind: Tyre, width: number): THREE.BufferGeometry {
+  if (kind === 'plain' || kind === 'tracks') return wheelGeometry(kind === 'tracks' ? 0.2 : width);
+  return shared(`${kind}${width}`, () => {
+    const k = new Kit();
+    const side: [number, number, number] = [0, 0, Math.PI / 2];
+    const w = kind === 'grips' ? width * 1.3 : width * 0.85;
+    k.cyl(WHEEL_RADIUS, WHEEL_RADIUS, w, PAINT.rubber, { rot: side }, kind === 'grips' ? 12 : 20);
+    k.cyl(kind === 'grips' ? 0.18 : 0.26, kind === 'grips' ? 0.18 : 0.26, w + 0.05, kind === 'grips' ? PAINT.amber : PAINT.ivory, { rot: side }, 8);
+    k.cyl(0.08, 0.08, w + 0.12, PAINT.darkSteel, { rot: side }, 6);
+    if (kind === 'grips') {
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const x = (i % 2 ? 1 : -1) * w * 0.26;
+        k.box([w * 0.5, 0.14, 0.11], 0x33363a, { at: [x, Math.cos(a) * WHEEL_RADIUS, Math.sin(a) * WHEEL_RADIUS], rot: [a, 0, 0] });
+      }
+    }
+    return k.build();
+  });
+}
+
+/** One crawler belt, drawn round the wheels of one side. */
+function beltGeometry(axle: number): THREE.BufferGeometry {
+  return shared(`belt${axle}`, () => {
+    const k = new Kit();
+    const r = WHEEL_RADIUS + 0.05;
+    for (const y of [0.03, r * 2 - 0.05]) k.box([0.46, 0.07, axle * 2], PAINT.rubber, { at: [0, y, 0] });
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 6; i++) {
+        const a = ((i + 0.5) / 6) * Math.PI;
+        k.box([0.46, 0.07, 0.25], PAINT.rubber, { at: [0, r + Math.cos(a) * r, s * (axle + Math.sin(a) * r)], rot: [s * a, 0, 0] });
+      }
+    }
+    for (let i = 0; i < 9; i++) {
+      const z = -axle + (i / 8) * axle * 2;
+      for (const y of [0.0, r * 2]) k.box([0.5, 0.06, 0.08], 0x33363a, { at: [0, y, z] });
+    }
+    k.box([0.16, 0.2, axle * 1.5], PAINT.amberDark, { at: [0, r, 0] });
+    return k.build();
+  });
+}
+
 /** Rear pipes, side brackets and bolts common to every chassis. */
 function fittings(k: Kit, hx: number, back: number, paint: number): void {
   const pipe: [number, number, number] = [-1.15, 0, 0];
@@ -439,6 +482,25 @@ const PART_BODIES: Record<PartId, (k: Kit, c: Livery) => void> = {
     k.cyl(0.2, 0.2, 0.14, 0xffb02e, { at: [0, 1.2, 0.12] }, 10);
     k.box([1.1, 0.1, 0.3], c.pale, { at: [0, 0.92, 0.04] });
   },
+  generator(k, c) {
+    k.box([0.74, 0.34, 0.42], c.accent, { at: [0, 0.14, 0] });
+    for (const x of [-0.22, 0, 0.22]) k.cyl(0.09, 0.09, 0.46, 0xc98a4b, { at: [x, 0.36, 0], rot: [Math.PI / 2, 0, 0] }, 8);
+    k.box([0.5, 0.05, 0.05], 0x8fe6ff, { at: [0, 0.2, -0.22] });
+  },
+  turbo(k, c) {
+    for (const x of [-0.22, 0.22]) {
+      k.cyl(0.2, 0.13, 0.5, PAINT.steel, { at: [x, 0.24, 0.04], rot: [Math.PI / 2, 0, 0] }, 10);
+      k.cyl(0.15, 0.15, 0.06, PAINT.soot, { at: [x, 0.24, 0.28], rot: [Math.PI / 2, 0, 0] }, 10);
+    }
+    k.box([0.3, 0.12, 0.3], c.accent, { at: [0, 0.1, 0] });
+  },
+  torque(k, c) {
+    k.box([0.6, 0.3, 0.44], PAINT.darkSteel, { at: [0, 0.12, 0] });
+    for (const z of [-0.14, 0, 0.14]) k.box([0.72, 0.36, 0.05], PAINT.steel, { at: [0, 0.16, z] });
+    k.cyl(0.24, 0.24, 0.1, c.accent, { at: [0, 0.36, 0] }, 8);
+  },
+  /** Wheels are drawn with the chassis. */
+  grips() {}, drifters() {}, tracks() {},
   drum(k) {
     k.pair([0.12, 0.7, 0.6], PAINT.darkSteel, { at: [1.06, 0.6, 0.14] });
   },
@@ -511,9 +573,9 @@ function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolea
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.15 });
   const group = new THREE.Group();
   const o = mountOffset(RIGS[id], mount);
-  const roof = mount === 'roof';
+  const roof = mount === 'roof' || mount === 'engine';
   // A roof part stands clear of an arm that pivots beneath it.
-  group.position.set(o.x, roof ? DECK[id] + (underArm ? 0.2 : 0) : 0, o.z);
+  group.position.set(o.x, mount === 'engine' ? Math.min(0.86, DECK[id] - 0.12) : roof ? DECK[id] + (underArm ? 0.2 : 0) : 0, o.z);
   const add = (key: string, make: () => THREE.BufferGeometry, parent: THREE.Object3D) => {
     const m = new THREE.Mesh(shared(`${key}-${livery.key}`, make), material);
     m.castShadow = true;
@@ -652,20 +714,28 @@ export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] 
   const wheel = id === 'drone' ? 0.75 : id === 'harvester' ? 1.25 : 1;
   const radius = WHEEL_RADIUS * wheel;
   const wheels: RobotModel['wheels'] = [];
+  const fitted = fittings.find((f) => f.mount === 'wheels')?.part as Exclude<Tyre, 'plain'> | undefined;
+  const tyre: Tyre = fitted ?? 'plain';
+  if (tyre === 'tracks') {
+    for (const s of [-1, 1]) {
+      const belt = mesh('belt', () => beltGeometry(axle), root);
+      belt.position.set(s * track, 0, 0);
+    }
+  }
   for (const front of [true, false]) {
     for (const s of [-1, 1]) {
-      const w = new THREE.Mesh(wheelGeometry(width), material);
+      const w = new THREE.Mesh(tyreGeometry(tyre, width), material);
       w.castShadow = true;
       w.rotation.order = 'YXZ';
       w.position.set(s * (id === 'rammer' && !front ? 0.78 : track), radius, front ? axle : -axle);
       w.scale.setScalar(wheel);
       root.add(w);
-      wheels.push({ mesh: w, front });
+      wheels.push({ mesh: w, front: front && tyre !== 'tracks' });
     }
   }
 
   const arm = fittings.some((f) => f.part === 'swing');
-  const parts = fittings.map((f) => buildPart(id, f, stock.includes(f.part) ? OWN : TAKEN, arm));
+  const parts = fittings.filter((f) => f.mount !== 'wheels').map((f) => buildPart(id, f, stock.includes(f.part) ? OWN : TAKEN, arm));
   // Arms stay level with the floor. Everything else leans with the hull.
   for (const p of parts) (['swing', 'flail', 'rotor'].includes(p.fitting.part) ? root : body).add(p.group);
   const back = RIGS[id].half.z + 0.12;

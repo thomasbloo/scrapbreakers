@@ -201,6 +201,7 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 .socket.empty { border-color: #56626a; } .socket.empty b { font-weight: 400; } .socket.meter { background: none; border-color: #56626a; }
 .socket[aria-checked=true] { background: var(--ivory); color: #1c1a14; }
 #choices { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-content: start; }
+#choices.many { grid-template-columns: repeat(3, minmax(0, 1fr)); } #choices.many .choice { padding: 3px 6px; } #choices.many .choice b { font-size: 13px; }
 #choices p { grid-column: 1 / -1; font-size: 15px; padding: 8px 2px; }
 .choice { min-height: 48px; padding: 4px 9px; border-radius: 6px; background: #1c2226; border: 2px solid #56626a; text-align: left; }
 .choice b { display: block; font-size: 15px; line-height: 18px; white-space: nowrap; } .choice span { display: block; font-size: 12px; line-height: 14px; }

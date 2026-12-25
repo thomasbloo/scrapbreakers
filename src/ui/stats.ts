@@ -1,9 +1,9 @@
-import { PART_RULES, actionsOf, fitRig, powerUsed, type Fitting, type Mount } from '../config/parts';
+import { actionsOf, fitRig, powerLimit, powerUsed, type Fitting, type Mount } from '../config/parts';
 import { RIGS, type PlayerRigId } from '../config/tuning';
 import type { Plan } from '../run/garage';
 import { LABELS } from './hud';
 
-export const MOUNT_NAMES: Record<Mount, string> = { front: 'Front', left: 'Left', right: 'Right', roof: 'Roof', rear: 'Rear' };
+export const MOUNT_NAMES: Record<Mount, string> = { front: 'Front', left: 'Left', right: 'Right', roof: 'Roof', rear: 'Rear', wheels: 'Wheels', engine: 'Engine' };
 
 /** Before and after, so weight and handling are never a surprise. */
 export function statRows(rig: PlayerRigId, before: Fitting[], after: Fitting[]): string {
@@ -18,7 +18,7 @@ export function statRows(rig: PlayerRigId, before: Fitting[], after: Fitting[]):
     line('Weight', a.mass, b.mass, 0, '', false),
     line('Top speed', a.maxSpeed, b.maxSpeed, 1, ' m/s', true),
     line('Turning', a.turnDeg, b.turnDeg, 0, '°/s', true),
-    line('Power', powerUsed(before), powerUsed(after), 0, ` of ${PART_RULES.powerCapacity}`, false),
+    line('Power', powerUsed(before), powerUsed(after), 0, ` of ${powerLimit(after)}`, false),
   ].join('');
 }
 
