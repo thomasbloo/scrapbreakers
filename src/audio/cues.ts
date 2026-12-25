@@ -66,6 +66,7 @@ export class Cues {
         case 'mend': say('mend', e.from); break;
         case 'oilLit': say('burn', e.at); break;
         case 'mod': say('mod', e.at); break;
+        case 'partBack': say('mend', e.at, 1); feel(25, 40, 25); break;
         case 'denied': if (e.robot === 0) say('denied'); break;
         case 'ko': say('wreck', of(e.robot)); feel(70, 40, 120); break;
         case 'result': say(e.result.winner === 0 ? 'win' : e.result.winner === 1 ? 'lose' : 'tick'); break;

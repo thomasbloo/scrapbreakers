@@ -461,6 +461,11 @@ export class View {
     this.poseParts(a, r, at.heading, dt);
 
     const world = (v: THREE.Vector3) => ({ x: at.x + f.x * v.z + f.z * v.x, z: at.z + f.z * v.z - f.x * v.x });
+    if (r.ablaze && !r.dead && dt > 0 && Math.random() < dt * 40 * this.effects.density) {
+      this.effects.puff(at.x + (Math.random() - 0.5) * 1.4, 0.8, at.z + (Math.random() - 0.5) * 1.6, {
+        color: Math.random() < 0.5 ? 0xffb03a : 0xff5a1a, size: 0.55, life: 0.4, vy: 2.6, alpha: 0.85, grow: 1.4,
+      });
+    }
     a.smoke -= dt;
     if (a.smoke <= 0 && dt > 0) {
       const fx = this.effects;

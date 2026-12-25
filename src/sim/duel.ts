@@ -80,6 +80,8 @@ export type SimEvent =
   | { type: 'overtime' }
   /** The player has no weapon left and rams with what is there. */
   | { type: 'unarmed' }
+  /** A lost part is back on. */
+  | { type: 'partBack'; robot: number; part: PartId; at: Vec2 }
   | { type: 'ko'; robot: number }
   | { type: 'result'; result: DuelResult };
 
@@ -178,6 +180,10 @@ export class Duel {
   private pairs = new Map<number, { armed: boolean; cooldown: number }>();
   private zoneCycle: number[];
   private leechAt = -Infinity;
+  private backstabAt = -Infinity;
+  /** The first part the player lost, and when. Null once the field weld has done its one job. */
+  private loss: { part: RobotPart; at: number } | null | undefined;
+  private readonly built: RigDef;
   private nextRoot = 1;
   private koTime = 0;
   private nextProjectile = 1;
@@ -226,6 +232,7 @@ export class Duel {
         ...RIGS[e.id], hp: e.hp, spikes: RIGS[e.id].spikes || e.parts.some((f) => f.part === 'spikes'),
       }, i + 1, spots[i]!, e.parts, 'loot')),
     ];
+    this.built = this.robots[0]!.rig;
     this.drivers = this.robots.map((r, i) => (i === 0 ? null : i === 1 && options.enemy ? options.enemy : makeController(r)));
     // Rivals start on each other, so a free-for-all is not a gang.
     this.focus = this.robots.map((_, i) => ({ on: this.freeForAll && i > 0 ? (i % specs.length) + 1 : 0, age: 0 }));
@@ -343,6 +350,7 @@ export class Duel {
     for (const r of playing) this.stepParts(r, live, dt);
     for (const r of playing) this.stepIntake(r, live, dt);
     if (live) for (const r of playing) this.stepWhirl(r);
+    if (live) this.stepMods(playing, dt);
     this.stepProjectiles(live, dt);
     this.stepMines(live, dt);
     this.stepBarrels(playing, before, live, dt);
@@ -543,6 +551,7 @@ export class Duel {
       pair.armed = true;
       return;
     }
+    if (live && c.distance <= CONTACT.touch) for (const [x, y] of [[a, b], [b, a]] as const) this.passFire(x, y);
     if (c.distance > CONTACT.touch || !pair.armed) return;
     pair.armed = false;
     if (pair.cooldown > 0 || !live) return;
@@ -707,6 +716,7 @@ export class Duel {
       const l = Math.hypot(foe.pos.x - r.pos.x, foe.pos.z - r.pos.z) || 1;
       this.damage(foe, r.index, 'flame', r.index === 0 ? FLAME.damage : TORCH_AI.damage, at,
         { x: (foe.pos.x - r.pos.x) / l, z: (foe.pos.z - r.pos.z) / l }, 0, { part: foe.partAt(hitSide(foe.pos, foe.heading, at)) });
+      if (r.index === 0 && this.mods.has('fuel') && !foe.dead) this.setAlight(foe, 0, this.newChain());
     }
     this.barrels.forEach((b, i) => {
       if (inCone(b, Math.hypot(b.x - from.x, b.z - from.z) - BARREL.radius, BARREL.radius)) this.light(i, r.index);
@@ -715,6 +725,50 @@ export class Duel {
     this.arena.slicks.forEach((s, i) => {
       if (rectGap(s, from.x, from.z) === 0 || rectGap(s, tip.x, tip.z) < 0.5) this.lightOil(i, r.index);
     });
+  }
+
+  /** Modifiers that run on a clock of their own. */
+  private stepMods(playing: Robot[], dt: number): void {
+    for (const r of playing) {
+      const f = r.ablaze;
+      if (!f || r.dead) continue;
+      f.left -= dt;
+      if ((f.next -= dt) <= 1e-6) {
+        f.next += MOD_RULES.fuelEvery;
+        this.damage(r, f.by, 'flame', MOD_RULES.fuelDamage, { ...r.pos }, { x: 0, z: -1 }, 0, { chain: f.chain });
+      }
+      if (f.left <= 1e-6) r.ablaze = null;
+    }
+    const me = this.player;
+    if (!this.loss || !this.mods.has('weld') || me.dead || !me.has('repair') || this.time - this.loss.at < MOD_RULES.weldAfter) return;
+    const { part } = this.loss;
+    this.loss = null;
+    part.intact = true;
+    part.durability = part.full * MOD_RULES.weldShare;
+    part.active = -1;
+    this.physics.addPart(me.hull, me.rig, part);
+    // Back to the rig as built, less whatever is still missing.
+    me.rig = me.parts.filter((p) => !p.intact).reduce((rig, p) => strip(rig, p.part), this.built);
+    this.improvise();
+    const at = this.partPosition(me, part);
+    this.events.push({ type: 'partBack', robot: 0, part: part.part, at }, { type: 'mod', mod: 'weld', at });
+  }
+
+  private setAlight(r: Robot, by: number, chain: Chain): void {
+    const fire = this.extend(chain, 'fuel');
+    if (!fire) return;
+    if (!r.ablaze) this.events.push({ type: 'mod', mod: 'fuel', at: { ...r.pos } });
+    r.ablaze = { left: MOD_RULES.fuelTime, next: r.ablaze?.next ?? MOD_RULES.fuelEvery, by, chain: r.ablaze?.chain ?? fire };
+  }
+
+  /** Burning fuel jumps to the next robot once. What it lights cannot pass it back. */
+  private passFire(from: Robot, to: Robot): void {
+    const f = from.ablaze;
+    if (!f || to.ablaze || to.dead || to.index === f.by || f.chain.via.includes('spread') || this.robots[f.by]!.team === to.team) return;
+    const chain = this.extend(f.chain, 'spread');
+    if (!chain) return;
+    to.ablaze = { left: MOD_RULES.fuelTime, next: MOD_RULES.fuelEvery, by: f.by, chain };
+    this.events.push({ type: 'mod', mod: 'fuel', at: { ...to.pos } });
   }
 
   private stepFlail(r: Robot, p: RobotPart, live: boolean, dt: number): void {
@@ -739,7 +793,9 @@ export class Duel {
       const l = Math.hypot(foe.pos.x - r.pos.x, foe.pos.z - r.pos.z) || 1;
       const dir = { x: (foe.pos.x - r.pos.x) / l, z: (foe.pos.z - r.pos.z) / l };
       const at = this.facingPoint(r, foe);
-      this.damage(foe, r.index, 'flail', damage, at, dir, 0, { part: foe.partAt(hitSide(foe.pos, foe.heading, at)) });
+      const swift = r.index === 0 && this.mods.has('heavy') ? clamp((r.speed - MOD_RULES.heavyFrom) / (MOD_RULES.heavyFull - MOD_RULES.heavyFrom), 0, 1) : 0;
+      if (swift > 0.3) this.events.push({ type: 'mod', mod: 'heavy', at });
+      this.damage(foe, r.index, 'flail', damage * (1 + swift), at, dir, 0, { part: foe.partAt(hitSide(foe.pos, foe.heading, at)) });
       this.pushRobot(foe, dir, FLAIL.push * clamp(10 / foe.rig.mass, 0.5, 1.3));
       foe.stagger = Math.max(foe.stagger, FLAIL.stagger);
     }
@@ -885,7 +941,21 @@ export class Duel {
       this.callMines(r, dt);
       r.reelUntil = this.time + MAGNET.cushion;
     }
-    if (p.active >= MAGNET.duration - 1e-6) p.active = -1;
+    if (p.active < MAGNET.duration - 1e-6) return;
+    p.active = -1;
+    if (!live || r.dead || r.index !== 0 || !this.mods.has('polarity')) return;
+    let thrown = false;
+    for (const foe of this.hostiles(r)) {
+      const l = Math.hypot(foe.pos.x - r.pos.x, foe.pos.z - r.pos.z) || 1;
+      if (l > MOD_RULES.repelRange || !this.clear(r.pos, foe.pos)) continue;
+      thrown = true;
+      const dir = { x: (foe.pos.x - r.pos.x) / l, z: (foe.pos.z - r.pos.z) / l };
+      foe.launched = { by: r.index, left: MOD_RULES.launchTime, chain: this.newChain() };
+      foe.boostLeft = 0;
+      foe.stagger = Math.max(foe.stagger, SHOVE.stagger);
+      this.pushRobot(foe, dir, Math.max(0, MOD_RULES.repelSpeed * clamp(11 / foe.rig.mass, 0.65, 1.2) - (foe.vel.x * dir.x + foe.vel.z * dir.z)));
+    }
+    if (thrown) this.events.push({ type: 'mod', mod: 'polarity', at: { ...r.pos } });
   }
 
   /** A running magnet also flings that robot's own armed mines at whoever is nearest to each. */
@@ -1214,7 +1284,22 @@ export class Duel {
       this.player.boostCooldown = 0;
       this.events.push({ type: 'mod', mod: 'flywheel', at: { ...this.player.pos } });
     }
+    // Judged by where the player stands, not by which corner the blade met first.
+    if (source === 0 && target.index > 0 && hitSide(target.pos, target.heading, this.player.pos) === 'rear') this.backstab(weapon, point);
     if (source !== null && CONTACT_HITS.has(weapon)) this.chargeCoil(this.robots[source]!, target, chain);
+  }
+
+  private backstab(weapon: WeaponId, at: Vec2): void {
+    const part = ({ blade: 'swing', cannon: 'cannon', piston: 'piston', flail: 'flail' } as Partial<Record<WeaponId, PartId>>)[weapon];
+    if (!part || !this.mods.has('backstab') || this.time - this.backstabAt < MOD_RULES.backstabEvery) return;
+    this.backstabAt = this.time;
+    for (const p of this.player.parts) {
+      if (p.part !== part || !p.intact) continue;
+      p.cooldown /= 2;
+      p.reload /= 2;
+      if (part === 'cannon' && p.reload <= 0) p.ammo = Math.min(CANNON.magazine, p.ammo + 2);
+    }
+    this.events.push({ type: 'mod', mod: 'backstab', at });
   }
 
   private newChain(): Chain {
@@ -1243,7 +1328,9 @@ export class Duel {
     target.rig = strip(target.rig, part.part);
     if (part.part === 'flail') target.whirl = null;
     this.events.push({ type: 'partBroken', robot: target.index, part: part.part, mount: part.mount, at });
-    if (target.index === 0) this.improvise();
+    if (target.index !== 0) return;
+    if (this.loss === undefined && part.part !== 'repair') this.loss = { part, at: this.time };
+    this.improvise();
   }
 
   /** With no weapon left, bent brackets have to do: they bite like spikes when you ram. */

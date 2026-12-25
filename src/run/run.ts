@@ -322,12 +322,12 @@ export class Run {
     return !needs || l.fittings.some((f) => f.part === needs) || l.spares.includes(needs);
   }
 
-  /** Up to three the player does not have, with at least one that works right away if there is any. */
+  /** Up to three the player does not have. Two of them work right away if there are that many. */
   private dealMods(): ModId[] {
     const rng = stream(this.s.seed, this.s.fight, 2);
     const left = MOD_IDS.filter((m) => !this.s.mods.includes(m)).map((m) => ({ m, k: rng() })).sort((a, b) => a.k - b.k).map((x) => x.m);
-    const first = left.find((m) => this.usable(m, this.s.loadout));
-    return first ? [first, ...left.filter((m) => m !== first)].slice(0, RUN.modChoices) : left.slice(0, RUN.modChoices);
+    const now = left.filter((m) => this.usable(m, this.s.loadout)).slice(0, RUN.modChoices - 1);
+    return [...now, ...left.filter((m) => !now.includes(m))].slice(0, RUN.modChoices);
   }
 
   /** Whether a modifier has the part it needs. */

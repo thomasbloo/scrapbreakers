@@ -46,6 +46,7 @@ class Cached {
     this.seen.set(key, value);
     apply(value);
   }
+  forget(key: string): void { this.seen.delete(key); }
   reset(): void { this.seen.clear(); }
 }
 
@@ -98,9 +99,7 @@ export class Hud {
       el.querySelector('label')!.textContent = kind ? LABELS[kind]! : '';
       el.querySelector<HTMLElement>('.pips')!.hidden = kind !== 'gun';
     });
-    const automatic = [rig.spikes && ['spikes', 'Spikes'], duel.player.has('saw') && ['saw', 'Saw'],
-      duel.player.has('coil') && ['coil', 'Coil'], duel.player.has('mines') && ['mines', 'Mines'], duel.player.has('repair') && ['repair', 'Repair']].filter(Boolean) as [string, string][];
-    this.passive.innerHTML = automatic.map(([id, name]) => `<div data-id="${id}">${name}<em>auto</em></div>`).join('');
+    this.listLamps(duel.player);
     this.passive.classList.toggle('high', actions[0]?.kind === 'gun');
     this.passive.classList.toggle('top', actions.length > 1);
     $('round').textContent = round;
@@ -173,7 +172,8 @@ export class Hud {
       else if (e.type === 'partBroken') {
         this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} ${e.robot ? 'destroyed' : 'lost'}`, e.robot ? 'part' : 'hurt', 22);
         if (e.robot === 0) this.loseControl(duel);
-      } else if (e.type === 'unarmed') this.say('No weapons left', 'Ram its sides. Your bent brackets cut like spikes.', 2.8);
+      } else if (e.type === 'partBack') this.regain(duel);
+      else if (e.type === 'unarmed') this.say('No weapons left', 'Ram its sides. Your bent brackets cut like spikes.', 2.8);
       else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
       else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, e.reason === 'arc' ? 'Turn the gun side to it' : 'Out of range', 'info', 17);
       else if (e.type === 'hit') this.hit(e.hit, view);
@@ -188,7 +188,24 @@ export class Hud {
       this.buttons[i]!.classList.add('gone');
       this.buttons[i]!.querySelector('label')!.textContent = 'Lost';
     });
-    for (const x of p.parts) if (!x.intact && !p.has(x.part)) this.passive.querySelector(`[data-id=${x.part}]`)?.remove();
+    this.listLamps(p);
+  }
+
+  /** The field weld put something back. */
+  private regain(duel: Duel): void {
+    duel.player.actions.forEach((a, i) => {
+      if (!a.part?.intact) return;
+      this.buttons[i]!.classList.remove('gone');
+      this.buttons[i]!.querySelector('label')!.textContent = LABELS[a.kind]!;
+    });
+    this.listLamps(duel.player);
+  }
+
+  private listLamps(p: Robot): void {
+    const automatic = [p.rig.spikes && ['spikes', 'Spikes'], p.has('saw') && ['saw', 'Saw'],
+      p.has('coil') && ['coil', 'Coil'], p.has('mines') && ['mines', 'Mines'], p.has('repair') && ['repair', 'Repair']].filter(Boolean) as [string, string][];
+    this.passive.innerHTML = automatic.map(([id, name]) => `<div data-id="${id}">${name}<em>auto</em></div>`).join('');
+    for (const [id] of automatic) this.cache.forget(id);
   }
 
   /** Shake a button that was pressed while recharging, so the press is not a mystery. */

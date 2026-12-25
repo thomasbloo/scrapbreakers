@@ -101,6 +101,8 @@ export class Robot {
   burn = 0;
   sawn = 0;
   slip = false;
+  /** Burning fuel stuck to it: seconds left, time to the next tick, and whose it is. */
+  ablaze: { left: number; next: number; by: number; chain: Chain } | null = null;
   /** Safe until then from the weight of whatever its magnet is pulling in. */
   reelUntil = -1;
   /** Fight time of the last damage of any kind, and health its repair arm has given back. */
