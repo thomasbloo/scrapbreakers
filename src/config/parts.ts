@@ -1,8 +1,9 @@
-// Salvageable equipment. Units as in tuning.ts.
-import { RIGS, type PlayerRigId, type RigDef } from './tuning';
+// Equipment, mounts and the trial. Units as in tuning.ts.
+import { RIGS, type PlayerRigId, type PrimaryKind, type RigDef } from './tuning';
 
-export type Mount = 'front' | 'left' | 'right' | 'rear';
-export type PartId = 'spikes' | 'saw' | 'plate' | 'afterburner';
+export type Mount = 'front' | 'left' | 'right' | 'roof' | 'rear';
+export const MOUNTS: Mount[] = ['front', 'left', 'right', 'roof', 'rear'];
+export type PartId = 'spikes' | 'swing' | 'saw' | 'cannon' | 'piston' | 'magnet' | 'mines' | 'plate' | 'coil' | 'afterburner';
 
 export interface PartDef {
   id: PartId;
@@ -10,40 +11,85 @@ export interface PartDef {
   mounts: Mount[];
   mass: number;
   power: number;
+  /** Takes an action button. Null means it works by itself. */
+  action: Exclude<PrimaryKind, 'handbrake' | 'none'> | null;
+  /** Base price in scrap. Selling returns a share of it. */
+  price: number;
   /** What it does for the player, in one line. */
   effect: string;
-  /** Collision and hit box: half width along the hull, depth outward from it. */
+  /** Hit box: half width along the hull, depth outward from it. */
   size: { half: number; depth: number };
+  /** Sticks out far enough to collide. Roof parts and the folded arm do not. */
+  solid: boolean;
 }
+
+const SIDES: Mount[] = ['left', 'right'];
+const BASIC = 25;
+const ADVANCED = 45;
+const RARE = 65;
 
 export const PARTS: Record<PartId, PartDef> = {
   spikes: {
-    id: 'spikes', name: 'Spike rack', mounts: ['front'], mass: 2, power: 0,
+    id: 'spikes', name: 'Spike rack', mounts: ['front'], mass: 2, power: 0, action: null, price: BASIC,
     effect: 'Automatic. Ram a side or the rear nose-first for extra damage.',
-    size: { half: 0.82, depth: 0.32 },
+    size: { half: 0.82, depth: 0.32 }, solid: true,
+  },
+  swing: {
+    id: 'swing', name: 'Swing arm', mounts: ['front', ...SIDES], mass: 3, power: 2, action: 'slash', price: ADVANCED,
+    effect: 'Button. A wide sweep centred on the side it is fitted to.',
+    size: { half: 0.4, depth: 0.7 }, solid: false,
   },
   saw: {
-    id: 'saw', name: 'Rotary saw', mounts: ['left', 'right'], mass: 2, power: 2,
+    id: 'saw', name: 'Rotary saw', mounts: SIDES, mass: 2, power: 2, action: null, price: ADVANCED,
     effect: 'Automatic. Hold that side against an enemy to keep cutting.',
-    size: { half: 0.5, depth: 0.62 },
+    size: { half: 0.5, depth: 0.62 }, solid: true,
+  },
+  cannon: {
+    id: 'cannon', name: 'Burst cannon', mounts: ['roof', ...SIDES], mass: 2, power: 3, action: 'gun', price: ADVANCED,
+    effect: 'Button. Aims all round from the roof, or 120° from a side.',
+    size: { half: 0.4, depth: 0.5 }, solid: true,
+  },
+  piston: {
+    id: 'piston', name: 'Shove piston', mounts: ['front'], mass: 3, power: 2, action: 'shove', price: ADVANCED,
+    effect: 'Button. Launches an enemy right in front of you. Aim it at a wall.',
+    size: { half: 0.5, depth: 0.34 }, solid: true,
+  },
+  magnet: {
+    id: 'magnet', name: 'Magnet', mounts: ['roof'], mass: 2, power: 3, action: 'magnet', price: RARE,
+    effect: 'Button. Drags an enemy within 8 m toward you.',
+    size: { half: 0.45, depth: 0.7 }, solid: false,
+  },
+  mines: {
+    id: 'mines', name: 'Mine rack', mounts: ['rear'], mass: 2, power: 2, action: null, price: ADVANCED,
+    effect: 'Automatic. Every boost leaves a mine behind you.',
+    size: { half: 0.52, depth: 0.38 }, solid: true,
   },
   plate: {
-    id: 'plate', name: 'Heavy plate', mounts: ['front', 'left', 'right', 'rear'], mass: 3, power: 0,
+    id: 'plate', name: 'Heavy plate', mounts: ['front', 'left', 'right', 'rear'], mass: 3, power: 0, action: null, price: BASIC,
     effect: 'Always on. Takes 35% off hits from that side.',
-    size: { half: 0.8, depth: 0.16 },
+    size: { half: 0.8, depth: 0.16 }, solid: true,
+  },
+  coil: {
+    id: 'coil', name: 'Arc coil', mounts: ['roof'], mass: 2, power: 3, action: null, price: RARE,
+    effect: 'Automatic. Every fourth hit by touch adds an electric arc.',
+    size: { half: 0.4, depth: 0.7 }, solid: false,
   },
   afterburner: {
-    id: 'afterburner', name: 'Afterburner', mounts: ['rear'], mass: 1, power: 2,
+    id: 'afterburner', name: 'Afterburner', mounts: ['rear'], mass: 1, power: 2, action: null, price: BASIC,
     effect: 'Always on. Every boost lasts half as long again.',
-    size: { half: 0.42, depth: 0.36 },
+    size: { half: 0.42, depth: 0.36 }, solid: true,
   },
 };
+export const PART_IDS = Object.keys(PARTS) as PartId[];
 
 export const PART_RULES = {
   durability: 30,
   /** Share of a component hit that still reaches the hull. */
   passThrough: 0.5,
   powerCapacity: 8,
+  maxActions: 2,
+  maxSpares: 3,
+  resale: 0.4,
   plateReduction: 0.35,
   afterburnerBoost: 0.12,
 };
@@ -57,42 +103,60 @@ export const SAW = { damage: 4, interval: 0.2, reach: 0.17, grip: 9, breakSpeed:
 /** A piece of equipment on a mount. */
 export interface Fitting { part: PartId; mount: Mount }
 
-/** Mounts and power each player rig's own gear already uses. */
-export const STOCK_GEAR: Record<PlayerRigId, { mounts: Mount[]; power: number }> = {
-  gladiator: { mounts: [], power: 2 },
-  juggernaut: { mounts: ['front'], power: 0 },
-  gunner: { mounts: [], power: 3 },
+/** What each rig leaves the factory with. Its listed mass includes these. */
+export const STOCK: Record<PlayerRigId, Fitting[]> = {
+  gladiator: [{ part: 'swing', mount: 'front' }],
+  juggernaut: [{ part: 'spikes', mount: 'front' }],
+  gunner: [{ part: 'cannon', mount: 'roof' }],
 };
 
-/** Handling after adding weight, as set out for the garage in the brief. */
-export function fitRig(rig: RigDef, fittings: Fitting[]): RigDef {
-  if (!fittings.length) return rig;
-  const mass = rig.mass + fittings.reduce((s, f) => s + PARTS[f.part].mass, 0);
+const massOf = (fittings: Fitting[]): number => fittings.reduce((s, f) => s + PARTS[f.part].mass, 0);
+
+export const bareMass = (rig: PlayerRigId): number => RIGS[rig].mass - massOf(STOCK[rig]);
+
+/** A chassis with exactly these parts on it. Weight changes speed and turning. */
+export function fitRig(id: PlayerRigId, fittings: Fitting[]): RigDef {
+  const rig = RIGS[id];
+  const mass = bareMass(id) + massOf(fittings);
   const scale = Math.min(1.15, Math.max(0.75, Math.sqrt(rig.mass / mass)));
   const burners = fittings.filter((f) => f.part === 'afterburner').length;
   return {
     ...rig, mass, maxSpeed: rig.maxSpeed * scale, turnDeg: rig.turnDeg * scale,
-    spikes: rig.spikes || fittings.some((f) => f.part === 'spikes'),
+    spikes: fittings.some((f) => f.part === 'spikes'),
     boost: { ...rig.boost, duration: rig.boost.duration + burners * PART_RULES.afterburnerBoost },
   };
 }
 
-export function powerUsed(rig: PlayerRigId, fittings: Fitting[]): number {
-  return STOCK_GEAR[rig].power + fittings.reduce((s, f) => s + PARTS[f.part].power, 0);
+export const powerUsed = (fittings: Fitting[]): number => fittings.reduce((s, f) => s + PARTS[f.part].power, 0);
+
+/** What the action buttons do, in button order: the big one first. */
+export function actionsOf(rig: RigDef, fittings: Fitting[]): { kind: PrimaryKind; fitting: Fitting | null }[] {
+  const out: { kind: PrimaryKind; fitting: Fitting | null }[] = rig.brake ? [{ kind: 'handbrake', fitting: null }] : [];
+  for (const f of fittings) {
+    const kind = PARTS[f.part].action;
+    if (kind) out.push({ kind, fitting: f });
+  }
+  return out;
 }
 
-export function freeMounts(rig: PlayerRigId, fittings: Fitting[], part: PartId): Mount[] {
-  const taken = new Set<Mount>([...STOCK_GEAR[rig].mounts, ...fittings.map((f) => f.mount)]);
-  return PARTS[part].mounts.filter((m) => !taken.has(m));
-}
+export const resale = (part: PartId): number => Math.floor(PARTS[part].price * PART_RULES.resale);
 
 export type EnemyId = 'rammer' | 'sidewinder' | 'mauler';
 
-/** Breakable gear on each enemy. Two at most, so targets stay readable. */
-export const ENEMY_PARTS: Record<EnemyId, Fitting[]> = {
-  rammer: [{ part: 'spikes', mount: 'front' }, { part: 'afterburner', mount: 'rear' }],
-  sidewinder: [{ part: 'saw', mount: 'right' }, { part: 'plate', mount: 'front' }],
-  mauler: [{ part: 'spikes', mount: 'front' }, { part: 'afterburner', mount: 'rear' }],
+/** Breakable gear each enemy may turn up with. Two at most, so targets stay readable. */
+export const ENEMY_LOADOUTS: Record<EnemyId, Fitting[][]> = {
+  rammer: [
+    [{ part: 'spikes', mount: 'front' }, { part: 'afterburner', mount: 'rear' }],
+    [{ part: 'spikes', mount: 'front' }, { part: 'mines', mount: 'rear' }],
+  ],
+  sidewinder: [
+    [{ part: 'saw', mount: 'right' }, { part: 'plate', mount: 'front' }],
+    [{ part: 'saw', mount: 'right' }, { part: 'mines', mount: 'rear' }],
+  ],
+  // The last fight has no salvage after it, so a mine rack there would only add risk.
+  mauler: [
+    [{ part: 'spikes', mount: 'front' }, { part: 'afterburner', mount: 'rear' }],
+  ],
 };
 
 /** Enemy stats already include their gear. Losing a part takes its effect away. */
@@ -111,13 +175,15 @@ export const TRIAL = {
   healOnWin: 0.15,
   repair: 0.25,
   scrap: 12,
+  /** One of these waits in storage at the start, since no trial enemy carries them yet. */
+  crate: ['swing', 'cannon', 'piston', 'magnet', 'coil'] as PartId[],
 };
 
 /** Which salvage to suggest first, by rig. */
 export const PREFERENCE: Record<PlayerRigId, PartId[]> = {
-  gladiator: ['saw', 'spikes', 'afterburner', 'plate'],
-  juggernaut: ['saw', 'afterburner', 'plate', 'spikes'],
-  gunner: ['afterburner', 'saw', 'spikes', 'plate'],
+  gladiator: ['saw', 'spikes', 'afterburner', 'mines', 'plate'],
+  juggernaut: ['saw', 'afterburner', 'mines', 'plate', 'spikes'],
+  gunner: ['afterburner', 'mines', 'saw', 'spikes', 'plate'],
 };
 
 export const INTRO: Record<EnemyId, string> = {

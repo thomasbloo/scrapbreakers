@@ -1,7 +1,7 @@
 import './ui/style.css';
 import { FixedLoop } from './app/loop';
 import { loadSettings, saveSettings } from './app/settings';
-import { TRIAL } from './config/parts';
+import { ENEMY_LOADOUTS, STOCK, TRIAL, type Fitting, type Mount } from './config/parts';
 import type { PlayerRigId } from './config/tuning';
 import { InputBinder } from './input/bind';
 import { buildCommand } from './input/commander';
@@ -10,10 +10,11 @@ import { Trial } from './run/trial';
 import { Duel, type DuelOptions, type DuelResult, type SimEvent } from './sim/duel';
 import { initPhysics } from './sim/physics';
 import { $, Hud, WEAPON_NAMES } from './ui/hud';
+import { GarageScreen } from './ui/garage';
 import { SalvageScreen } from './ui/salvage';
 import { buildRigList, fillResult, showScreen } from './ui/screens';
 
-type Mode = 'menu' | 'salvage' | 'fight' | 'paused' | 'result';
+type Mode = 'menu' | 'salvage' | 'garage' | 'fight' | 'paused' | 'result';
 
 function fail(title: string, detail: unknown): void {
   console.error(detail);
@@ -29,6 +30,11 @@ class App {
   /** The run in progress, or null during a single duel. */
   private trial: Trial | null = null;
   private salvage: SalvageScreen;
+  private garage: GarageScreen;
+  /** Test builds from the menu garage, kept while the page is open. */
+  private builds: Partial<Record<PlayerRigId, Fitting[]>> = {};
+  /** The duel in progress uses a test build. */
+  private testing = false;
   private pending: DuelResult | null = null;
   private loop = new FixedLoop();
   private settings = loadSettings();
@@ -54,19 +60,40 @@ class App {
     this.salvage = new SalvageScreen({
       show: (s) => {
         const t = this.trial!;
-        const fitting = s.kind === 'part' ? { part: s.part, mount: s.mount } : null;
-        const all = fitting && !t.choice ? [...t.loadout.fittings, fitting] : t.loadout.fittings;
-        this.view.showRig(this.rig, all, fitting);
+        const plan = t.choice ? null : t.plan(s);
+        const light = s.kind === 'part' && s.mount !== 'store' ? s.mount : null;
+        this.view.showRig(this.rig, plan?.ok ? plan.loadout.fittings : t.loadout.fittings, light);
+      },
+      garage: () => {
+        this.openScreen('garage');
+        this.garage.openTrial(this.trial!);
+      },
+      go: () => this.nextFight(),
+    });
+    this.garage = new GarageScreen({
+      show: (fittings: Fitting[], light: Mount | null) => this.view.showRig(this.rig, fittings, light),
+      back: () => {
+        if (!this.trial) {
+          this.builds[this.rig] = this.garage.fittings;
+          this.menu();
+          return;
+        }
+        this.openScreen('salvage');
+        this.salvage.open(this.trial);
       },
       go: () => {
-        if (this.trial?.advance()) this.fight();
+        if (this.trial) this.nextFight();
+        else {
+          this.builds[this.rig] = this.garage.fittings;
+          this.startDuel(true);
+        }
       },
     });
+    $('open-garage').addEventListener('click', () => this.testGarage());
     $('fight').addEventListener('click', () => this.startTrial());
-    $('duel').addEventListener('click', () => this.startDuel());
-    $('rematch').addEventListener('click', () => (this.trial ? this.startTrial() : this.startDuel()));
-    $('change').addEventListener('click', () => this.menu());
-    $('quit').addEventListener('click', () => this.menu());
+    $('duel').addEventListener('click', () => this.startDuel(false));
+    $('rematch').addEventListener('click', () => (this.trial ? this.startTrial() : this.startDuel(this.testing)));
+    for (const id of ['change', 'quit']) $(id).addEventListener('click', () => (this.testing ? this.testGarage() : this.menu()));
     $('pause').addEventListener('click', () => this.pause(''));
     $('resume').addEventListener('click', () => this.resume());
     $('open-settings').addEventListener('click', () => showScreen('settings'));
@@ -158,13 +185,14 @@ class App {
       return v;
     };
     const circle = (id: string) => {
+      // A hidden button measures zero, which also switches off its touch area.
       const r = $(id).getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 };
     };
     this.input.touch.layout = {
       width: this.size.w, height: this.size.h,
       inset: { left: probe('--sl'), right: probe('--sr'), top: probe('--st'), bottom: probe('--sb') },
-      primary: circle('primary'), boost: circle('boost'),
+      primary: circle('primary'), second: circle('second'), boost: circle('boost'),
     };
   }
 
@@ -176,6 +204,7 @@ class App {
 
   private menu(): void {
     this.mode = 'menu';
+    this.testing = false;
     this.trial = null;
     this.endDuel();
     this.hud.hide();
@@ -190,13 +219,34 @@ class App {
     this.input.clear();
   }
 
-  private startDuel(): void {
+  private openScreen(id: 'salvage' | 'garage'): void {
+    this.mode = id;
+    showScreen(id);
+  }
+
+  /** The menu garage: every part free, and a duel to try the result in. */
+  private testGarage(): void {
     this.trial = null;
+    this.testing = false;
+    this.endDuel();
+    this.hud.hide();
+    this.openScreen('garage');
+    this.garage.openBench(this.rig, this.builds[this.rig] ?? STOCK[this.rig]);
+  }
+
+  private nextFight(): void {
+    if (this.trial?.advance()) this.fight();
+  }
+
+  private startDuel(testing: boolean): void {
+    this.trial = null;
+    this.testing = testing;
     this.fight();
   }
 
   private startTrial(): void {
-    this.trial = new Trial(this.rig);
+    this.testing = false;
+    this.trial = new Trial(this.rig, this.debugSeed ?? (Date.now() + this.fights * 104729) >>> 0);
     this.fight();
   }
 
@@ -208,15 +258,18 @@ class App {
     if (t) {
       Object.assign(options, {
         enemyRig: t.enemy, enemyHp: TRIAL.hp[t.enemy], salvage: true,
+        enemyParts: t.enemyParts[t.index] ?? ENEMY_LOADOUTS[t.enemy][0],
         playerHp: t.loadout.hp, playerFittings: t.loadout.fittings,
       } satisfies DuelOptions);
-    }
+    } else if (this.testing) options.playerFittings = this.builds[this.rig];
     this.duel = new Duel(this.rig, options);
     this.view.startDuel(this.duel);
     const round = t ? `Fight ${t.index + 1} of ${TRIAL.fights.length}` : '';
     const tip = !t ? '' : t.next ? 'Outlined parts can break. Any you spare are yours to take.' : `Last fight. Beat the ${this.duel.foe.rig.name}.`;
     this.hud.start(this.duel, round, tip);
-    this.input.touch.kind = this.duel.player.rig.primary;
+    const [first, second] = this.duel.player.actions;
+    this.input.touch.setKinds(first?.kind ?? 'none', second?.kind ?? 'none');
+    $('change').textContent = $('quit').textContent = this.testing ? 'Garage' : 'Change rig';
     showScreen(null);
     this.mode = 'fight';
     this.loop.resume();
@@ -243,10 +296,11 @@ class App {
 
   private step = (): void => {
     const duel = this.duel!;
-    const kind = duel.player.rig.primary;
+    const [first, second] = duel.player.actions;
     const cmd = buildCommand(
-      kind, this.input.touch.sample(performance.now()),
-      this.input.desktop(duel.player.pos, (x, y) => this.view.floorPoint(x, y)), duel.player.turret,
+      [first?.kind ?? 'none', second?.kind ?? 'none'], this.input.touch.sample(performance.now()),
+      this.input.desktop(duel.player.pos, (x, y) => this.view.floorPoint(x, y)),
+      [first?.part?.turret ?? 0, second?.part?.turret ?? 0],
     );
     duel.step(cmd);
     this.react(duel.drainEvents());
@@ -272,10 +326,9 @@ class App {
     const t = this.trial;
     t?.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage });
     if (t?.phase === 'salvage') {
-      this.mode = 'salvage';
       this.endDuel();
       this.hud.hide();
-      showScreen('salvage');
+      this.openScreen('salvage');
       this.salvage.open(t);
     } else {
       this.mode = 'result';
@@ -321,13 +374,17 @@ class App {
     const d = this.duel;
     return {
       mode: this.mode, rig: this.rig, fights: this.fights, touches: this.input.touch.activeCount,
-      held: { stick: !!this.input.touch.stick, primary: this.input.touch.primaryDown, boost: this.input.touch.boostDown },
+      held: { stick: !!this.input.touch.stick, primary: !!this.input.touch.buttons[0].press, second: !!this.input.touch.buttons[1].press, boost: this.input.touch.boostDown },
       trial: this.trial && { phase: this.trial.phase, index: this.trial.index, ...this.trial.loadout, offers: this.trial.offers },
       enemy: d?.foe.rig.id ?? null, parts: d?.foe.parts.map((p) => ({ part: p.part, intact: p.intact, left: p.durability })) ?? [],
       phase: d?.phase ?? null, time: d?.time ?? 0, intent: d?.foe.intent ?? null, fps: this.fps,
-      robots: d?.robots.map((r) => ({ hp: r.hp, x: r.pos.x, z: r.pos.z, speed: r.speed, ammo: r.ammo, boost: r.boostCooldown })) ?? [],
+      robots: d?.robots.map((r) => ({ hp: r.hp, x: r.pos.x, z: r.pos.z, speed: r.speed, ammo: r.ammo, boost: r.boostCooldown, parts: r.parts.map((p) => `${p.mount}:${p.part}`) })) ?? [],
+      mines: d?.mines.length ?? 0,
     };
   }
+
+  /** Fixes what the trial deals out. Set only with ?debug&seed=N in the address. */
+  debugSeed: number | null = null;
 
   /** Only reachable with ?debug in the address. Lets the smoke test skip to a verdict. */
   debugFinish(winner: 0 | 1, breakFirst = 0): void {
@@ -367,7 +424,9 @@ async function boot(): Promise<void> {
   try {
     const app = new App(view);
     Object.assign(window, { scrapbreakers: () => app.snapshot() });
-    if (new URLSearchParams(location.search).has('debug')) {
+    const query = new URLSearchParams(location.search);
+    if (query.has('debug')) {
+      if (query.has('seed')) app.debugSeed = Number(query.get('seed'));
       Object.assign(window, { finishFight: (w: 0 | 1, broken?: number) => app.debugFinish(w, broken) });
     }
     $('boot').hidden = true;

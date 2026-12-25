@@ -1,23 +1,31 @@
 import { DRIVE, type RigDef } from '../config/tuning';
 import { DEG, clamp, forward, headingOf, moveToward, wrapAngle, type Vec2 } from './math';
 
-/** The only thing a driver, human or AI, can say to a robot for one step. */
-export interface Command {
+/** What a driver asks of one action button. */
+export interface ActionInput {
+  /** Edge: slash, shove, pull, or one auto-aimed shot. */
+  attack: boolean;
+  /** Level: handbrake. */
+  hold: boolean;
+  /** World heading for the gun, or null to leave it alone. */
+  aim: number | null;
+  /** Level: keep firing along `aim`. */
+  fire: boolean;
+}
+
+/** The only thing a driver, human or AI, can say to a robot for one step. The base fields are the big button. */
+export interface Command extends ActionInput {
   /** Desired world direction, length 0..1. Dead zones are applied by the input layer. */
   move: Vec2;
   /** Drive tail-first along `move`. Used by the AI to back off. */
   reverse?: boolean;
   /** Edge: start a boost. */
   boost: boolean;
-  /** Edge: slash, or one auto-aimed shot. */
-  attack: boolean;
-  /** Level: handbrake. */
-  hold: boolean;
-  /** World heading for the turret, or null to leave it alone. */
-  aim: number | null;
-  /** Level: keep firing along `aim`. */
-  fire: boolean;
+  /** The smaller action button, when the rig has a second one. */
+  second?: ActionInput;
 }
+
+export const idleAction = (): ActionInput => ({ attack: false, hold: false, aim: null, fire: false });
 
 export const idleCommand = (): Command => ({
   move: { x: 0, z: 0 }, boost: false, attack: false, hold: false, aim: null, fire: false,

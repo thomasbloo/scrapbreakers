@@ -9,24 +9,83 @@ export interface TouchLayout {
   /** Usable area once cutouts are removed. */
   inset: { left: number; right: number; top: number; bottom: number };
   primary: Circle;
+  /** The smaller action button. Zero radius while the rig has no second action. */
+  second: Circle;
   boost: Circle;
 }
 
 interface Stick { id: number; baseX: number; baseY: number; x: number; y: number }
 interface Press { id: number; startX: number; startY: number; x: number; y: number; at: number; dragged: boolean }
 
+export interface ButtonSample {
+  edge: boolean;
+  held: boolean;
+  gunTap: boolean;
+  /** Screen direction while a gun button is held or dragged. */
+  gunAim: { x: number; y: number } | null;
+  gunHeld: boolean;
+  gunFire: boolean;
+}
+
 /** What the controls say right now, in screen space. Edges are read once. */
 export interface TouchSample {
   /** Stick deflection with the dead zone removed, length 0..1, y down. */
   stick: { x: number; y: number };
-  primaryEdge: boolean;
-  primaryHeld: boolean;
+  primary: ButtonSample;
+  second: ButtonSample;
   boostEdge: boolean;
-  gunTap: boolean;
-  /** Screen direction while the gun is held or dragged. */
-  gunAim: { x: number; y: number } | null;
-  gunHeld: boolean;
-  gunFire: boolean;
+}
+
+/** One action button and the pointer that owns it. */
+class ActionButton {
+  kind: PrimaryKind = 'none';
+  press: Press | null = null;
+  private edge = false;
+  private tap = false;
+  private flick: { x: number; y: number } | null = null;
+
+  start(id: number, x: number, y: number, now: number): void {
+    this.press = { id, startX: x, startY: y, x, y, at: now, dragged: false };
+    this.edge = true;
+  }
+
+  drag(x: number, y: number): void {
+    const p = this.press!;
+    p.x = x;
+    p.y = y;
+    if (Math.hypot(x - p.startX, y - p.startY) > TOUCH.gunDragPx) p.dragged = true;
+  }
+
+  end(now: number, silent: boolean): void {
+    const p = this.press!;
+    this.press = null;
+    if (silent || this.kind !== 'gun' || (now - p.at) / 1000 >= TOUCH.gunHoldDelay) return;
+    if (p.dragged) this.flick = { x: p.x - p.startX, y: p.y - p.startY };
+    else this.tap = true;
+  }
+
+  clear(): void {
+    this.press = this.flick = null;
+    this.edge = this.tap = false;
+  }
+
+  /** Drag offset, for drawing the aim nub. */
+  get offset(): { x: number; y: number } | null {
+    const p = this.press;
+    return p?.dragged ? { x: p.x - p.startX, y: p.y - p.startY } : null;
+  }
+
+  sample(now: number): ButtonSample {
+    const p = this.press;
+    const long = !!p && (now - p.at) / 1000 >= TOUCH.gunHoldDelay;
+    const out: ButtonSample = {
+      edge: this.edge, held: !!p, gunTap: this.tap, gunAim: this.offset ?? this.flick,
+      gunHeld: long || !!p?.dragged, gunFire: long || !!this.flick,
+    };
+    this.edge = this.tap = false;
+    this.flick = null;
+    return out;
+  }
 }
 
 /**
@@ -36,46 +95,45 @@ export interface TouchSample {
 export class TouchController {
   layout: TouchLayout = {
     width: 0, height: 0, inset: { left: 0, right: 0, top: 0, bottom: 0 },
-    primary: { x: 0, y: 0, r: 0 }, boost: { x: 0, y: 0, r: 0 },
+    primary: { x: 0, y: 0, r: 0 }, second: { x: 0, y: 0, r: 0 }, boost: { x: 0, y: 0, r: 0 },
   };
-  kind: PrimaryKind = 'slash';
+  /** Big button first. */
+  readonly buttons = [new ActionButton(), new ActionButton()] as const;
 
   stick: Stick | null = null;
-  private primary: Press | null = null;
   private boostId: number | null = null;
-  private primaryEdge = false;
   private boostEdge = false;
-  private gunTap = false;
-  private flick: { x: number; y: number } | null = null;
   /** Shift applied to the stick pointer when its base was nudged on screen. */
   private stickOffset = { x: 0, y: 0 };
 
   get activeCount(): number {
-    return Number(!!this.stick) + Number(!!this.primary) + Number(this.boostId !== null);
+    return Number(!!this.stick) + this.buttons.filter((b) => b.press).length + Number(this.boostId !== null);
   }
-  get primaryDown(): boolean { return this.primary !== null; }
+  setKinds(first: PrimaryKind, second: PrimaryKind): void {
+    this.buttons[0].kind = first;
+    this.buttons[1].kind = second;
+  }
   get boostDown(): boolean { return this.boostId !== null; }
-  /** Drag offset of the primary button, for drawing the aim nub. */
-  get aimOffset(): { x: number; y: number } | null {
-    const p = this.primary;
-    return p?.dragged ? { x: p.x - p.startX, y: p.y - p.startY } : null;
-  }
-
   /** Returns true when the pointer was claimed by a control. */
   down(id: number, x: number, y: number, now: number): boolean {
     this.release(id, now, true);
-    const { primary, boost, width } = this.layout;
-    const reach = (c: Circle, slop: number) => Math.hypot(x - c.x, y - c.y) / (c.r * slop);
-    const rp = reach(primary, TOUCH.hitSlop);
-    const rb = reach(boost, TOUCH.boostSlop);
-    if (this.boostId === null && rb <= 1 && rp > 1) {
+    const { primary, second, boost, width } = this.layout;
+    const reach = (c: Circle, slop: number) => (c.r > 0 ? Math.hypot(x - c.x, y - c.y) / (c.r * slop) : Infinity);
+    const reaches = [
+      this.buttons[0].kind === 'none' ? Infinity : reach(primary, TOUCH.hitSlop),
+      this.buttons[1].kind === 'none' ? Infinity : reach(second, TOUCH.hitSlop),
+    ];
+    // Action buttons win any overlap with boost, and the nearer one wins between themselves.
+    const nearest = reaches[1]! < reaches[0]! ? 1 : 0;
+    if (reaches[nearest]! <= 1) {
+      const b = this.buttons[nearest];
+      if (!b.press) {
+        b.start(id, x, y, now);
+        return true;
+      }
+    } else if (this.boostId === null && reach(boost, TOUCH.boostSlop) <= 1) {
       this.boostId = id;
       this.boostEdge = true;
-      return true;
-    }
-    if (!this.primary && rp <= 1) {
-      this.primary = { id, startX: x, startY: y, x, y, at: now, dragged: false };
-      this.primaryEdge = true;
       return true;
     }
     if (!this.stick && x < width / 2) {
@@ -109,12 +167,7 @@ export class TouchController {
         s.baseX += dx * (1 - max / d);
         s.baseY += dy * (1 - max / d);
       }
-    } else if (this.primary?.id === id) {
-      const p = this.primary;
-      p.x = x;
-      p.y = y;
-      if (Math.hypot(x - p.startX, y - p.startY) > TOUCH.gunDragPx) p.dragged = true;
-    }
+    } else this.buttons.find((b) => b.press?.id === id)?.drag(x, y);
   }
 
   up(id: number, now: number): void {
@@ -129,40 +182,23 @@ export class TouchController {
   private release(id: number, now: number, silent: boolean): void {
     if (this.stick?.id === id) this.stick = null;
     if (this.boostId === id) this.boostId = null;
-    if (this.primary?.id === id) {
-      const p = this.primary;
-      this.primary = null;
-      if (!silent && this.kind === 'gun' && (now - p.at) / 1000 < TOUCH.gunHoldDelay) {
-        if (p.dragged) this.flick = { x: p.x - p.startX, y: p.y - p.startY };
-        else this.gunTap = true;
-      }
-    }
+    this.buttons.find((b) => b.press?.id === id)?.end(now, silent);
   }
 
   clear(): void {
     this.stick = null;
-    this.primary = null;
     this.boostId = null;
-    this.primaryEdge = this.boostEdge = this.gunTap = false;
-    this.flick = null;
+    this.boostEdge = false;
+    for (const b of this.buttons) b.clear();
   }
 
   /** Read state for one simulation step and consume the edges. */
   sample(now: number): TouchSample {
-    const p = this.primary;
-    const long = !!p && (now - p.at) / 1000 >= TOUCH.gunHoldDelay;
     const out: TouchSample = {
-      stick: this.stickVector(),
-      primaryEdge: this.primaryEdge,
-      primaryHeld: !!p,
-      boostEdge: this.boostEdge,
-      gunTap: this.gunTap,
-      gunAim: p?.dragged ? { x: p.x - p.startX, y: p.y - p.startY } : this.flick,
-      gunHeld: long || !!p?.dragged,
-      gunFire: long || !!this.flick,
+      stick: this.stickVector(), boostEdge: this.boostEdge,
+      primary: this.buttons[0].sample(now), second: this.buttons[1].sample(now),
     };
-    this.primaryEdge = this.boostEdge = this.gunTap = false;
-    this.flick = null;
+    this.boostEdge = false;
     return out;
   }
 

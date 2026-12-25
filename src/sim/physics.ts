@@ -122,6 +122,7 @@ export class PhysicsWorld {
 
   /** Bolt a part's hit box onto a hull. */
   addPart(hull: HullBody, rig: RigDef, f: Fitting): void {
+    if (f.mount === 'roof' || !PARTS[f.part].solid) return;
     const { half, depth } = PARTS[f.part].size;
     const o = mountOffset(rig, f.mount);
     const along = f.mount === 'left' || f.mount === 'right';
@@ -175,6 +176,9 @@ export class PhysicsWorld {
   }
 }
 
+/** Direction each mount faces, relative to the nose. */
+export const MOUNT_YAW: Record<Mount, number> = { front: 0, roof: 0, left: Math.PI / 2, right: -Math.PI / 2, rear: Math.PI };
+
 /** Mount position on the hull edge with its outward normal, in hull space. Left is +x. */
 export function mountOffset(rig: RigDef, mount: Mount): { x: number; z: number; nx: number; nz: number } {
   switch (mount) {
@@ -182,6 +186,7 @@ export function mountOffset(rig: RigDef, mount: Mount): { x: number; z: number; 
     case 'rear': return { x: 0, z: -rig.half.z, nx: 0, nz: -1 };
     case 'left': return { x: rig.half.x, z: 0, nx: 1, nz: 0 };
     case 'right': return { x: -rig.half.x, z: 0, nx: -1, nz: 0 };
+    case 'roof': return { x: 0, z: 0, nx: 0, nz: 1 };
   }
 }
 

@@ -1,7 +1,7 @@
 // Drives the production bundle in Chromium with real multi-touch.
 // Needs Playwright available globally or locally; it is not a project dependency.
-// Usage: npm run build && npm run smoke [-- outputDir [duel|trial]]
-// Naming a part runs only that half, so the two can run side by side.
+// Usage: npm run build && npm run smoke [-- outputDir [duel|trial|garage]]
+// Naming a part runs only that section, so they can run side by side.
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -18,7 +18,7 @@ try {
 
 const out = process.argv[2] ?? 'test-results';
 const part = process.argv[3];
-if (part && part !== 'duel' && part !== 'trial') throw new Error(`Unknown part: ${part}`);
+if (part && !['duel', 'trial', 'garage'].includes(part)) throw new Error(`Unknown part: ${part}`);
 if (!existsSync('dist/index.html')) throw new Error('Run npm run build first.');
 mkdirSync(out, { recursive: true });
 
@@ -71,6 +71,21 @@ const until = async (test, ms = 15000) => {
   }
   return null;
 };
+
+/** How many matching elements stick out of the screen. */
+const inside = (selector) => page.evaluate((q) => [...document.querySelectorAll(q)].filter((e) => {
+  const r = e.getBoundingClientRect();
+  return r.width && (r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5);
+}).length, selector);
+/** Pairs of visible elements that cover each other. */
+const clashes = (selector) => page.evaluate((q) => {
+  const boxes = [...document.querySelectorAll(q)].map((e) => e.getBoundingClientRect()).filter((r) => r.width);
+  let n = 0;
+  boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => {
+    if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) n++;
+  }));
+  return n;
+}, selector);
 
 async function duelChecks() {
   await shot('menu');
@@ -184,15 +199,13 @@ async function duelChecks() {
 
 async function trialChecks() {
   // A whole trial: salvage, preview, mount choice, undo, broken parts, summary.
-  const inside = (selector) => page.evaluate((q) => [...document.querySelectorAll(q)].filter((e) => {
-    const r = e.getBoundingClientRect();
-    return r.width && (r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5);
-  }).length, selector);
   const win = async (broken) => {
     await until((s) => s.phase === 'fight');
     await page.waitForTimeout(400);
     await page.evaluate((b) => window.finishFight(0, b), broken);
   };
+  const salvageLayout = '#salvage button, #stats, #salvage-next';
+  const salvagePieces = '.offer, #stats, #mounts button, #salvage footer > *, #salvage-note';
   await page.tap('[data-rig=gladiator]');
   await page.tap('#fight');
   let s = await state();
@@ -203,31 +216,52 @@ async function trialChecks() {
   await page.waitForTimeout(700);
   await shot('salvage');
   check('both surviving parts and scrap are offered', await page.locator('.offer').count() === 3);
-  check('salvage fits 640 x 360', await inside('#salvage button, #stats, #salvage-next') === 0);
+  check('salvage fits 640 x 360', await inside(salvageLayout) === 0 && await clashes(salvagePieces) === 0);
   await page.tap('[data-offer=scrap]');
   check('looking at an offer commits nothing', (await state()).trial.scrap === 0);
   await page.tap('[data-offer=spikes]');
   await page.tap('#salvage-go');
-  check('fitting is one tap', (await state()).trial.fittings.length === 1);
+  s = await state();
+  check('fitting is one tap, and the swapped arm is kept', s.trial.fittings[0].part === 'spikes' && s.trial.spares.includes('swing'), JSON.stringify(s.trial.fittings));
   await page.tap('#salvage-undo');
-  check('undo takes it off again', (await state()).trial.fittings.length === 0);
-  await page.tap('[data-offer=spikes]');
+  check('undo puts it back', (await state()).trial.fittings[0].part === 'swing');
+  await page.tap('[data-offer=afterburner]');
   await page.tap('#salvage-go');
   await page.waitForTimeout(500);
   await shot('salvage-fitted');
-  await page.tap('#salvage-go');
+
+  // The garage between fights: fit the spare, sell something, take it back.
+  await page.tap('#salvage-garage');
+  await page.waitForTimeout(600);
+  await shot('trial-garage');
+  check('trial garage fits 640 x 360', await inside('#garage button, #garage-stats, #garage-controls') === 0 && await clashes('.socket, .choice, #garage footer > *, #garage-acts button, #garage-stats, #garage-note') === 0);
+  await page.tap('[data-act=fit]');
+  s = await state();
+  check('the spare goes on the rig', s.trial.spares.length === 0 && s.trial.fittings.length === 3, JSON.stringify(s.trial.fittings));
+  await page.tap('[data-slot=rear]');
+  await page.tap('[data-act=sell]');
+  check('selling pays 40%', (await state()).trial.scrap === 10);
+  await page.tap('#garage-undo');
+  s = await state();
+  check('undo returns the part and the money', s.trial.scrap === 0 && s.trial.fittings.length === 3);
+  await page.tap('[data-slot=front]');
+  await page.tap('[data-act=off]');
+  check('storing keeps the part', (await state()).trial.spares.join() === 'swing');
+  await page.tap('#garage-undo');
+  await page.tap('#garage-go');
   s = await until((x) => x.phase === 'fight');
-  check('fight 2 is the Sidewinder and the part is fitted', s.enemy === 'sidewinder' && s.trial.index === 1 && s.trial.fittings[0].part === 'spikes');
+  check('fight 2 is the Sidewinder and the parts are fitted', s.enemy === 'sidewinder' && s.trial.index === 1 && s.robots[0].parts.length === 3, s.robots[0].parts.join(' '));
   await page.waitForTimeout(1200);
   await shot('sidewinder');
   await win(1);
   await until((x) => x.mode === 'salvage');
   check('a destroyed saw is not offered', await page.locator('[data-offer=saw]').count() === 0 && await page.isVisible('.gone'));
   await page.tap('[data-offer=plate]');
-  check('plate offers its free mounts', await page.locator('#mounts button').count() === 3);
+  check('plate offers every side and storage', await page.locator('#mounts button').count() === 5);
   await page.tap('#mounts [data-mount=right]');
   await page.waitForTimeout(700);
   await shot('salvage-mounts');
+  check('salvage still fits with five places to choose from', await inside(salvageLayout) === 0 && await clashes(salvagePieces) === 0);
   await page.tap('#salvage-go');
   await page.tap('#salvage-go');
   s = await until((x) => x.phase === 'fight');
@@ -242,19 +276,95 @@ async function trialChecks() {
   await shot('trial-won');
   await page.tap('#rematch');
   s = await state();
-  check('New trial starts clean', s.trial.index === 0 && s.trial.fittings.length === 0 && s.robots[0].hp === 110);
+  check('New trial starts clean', s.trial.index === 0 && s.trial.fittings.length === 1 && s.robots[0].hp === 110);
   await until((x) => x.phase === 'fight');
   await page.evaluate(() => window.finishFight(1));
   s = await until((x) => x.mode === 'result');
   check('a loss ends the trial', s?.trial.phase === 'lost');
 }
 
+async function garageChecks() {
+  await page.tap('[data-rig=gunner]');
+  await page.tap('#open-garage');
+  await page.waitForTimeout(700);
+  await shot('garage');
+  const layout = '#garage button, #garage-stats, #garage-controls';
+  const pieces = '.socket, .choice, #garage footer > *, #garage-acts button, #garage-stats, #garage-note';
+  let bad = 0;
+  const seen = new Set();
+  for (const slot of ['front', 'rear', 'roof', 'left', 'right']) {
+    await page.tap(`[data-slot=${slot}]`);
+    for (const choice of await page.locator('.choice').all()) {
+      seen.add(await choice.getAttribute('data-part'));
+      await choice.tap();
+      bad += await inside(layout) + await clashes(pieces);
+      bad += await page.evaluate(() => [...document.querySelectorAll('.socket, .choice')].filter((e) => e.scrollWidth > e.clientWidth).length);
+    }
+  }
+  check('all ten parts can be browsed', seen.size === 10, seen.size);
+  check('every garage view fits 640 x 360 without overlap', bad === 0, bad);
+  const fit = async (slot, name) => {
+    await page.tap(`[data-slot=${slot}]`);
+    await page.tap(`[data-part=${name}]`);
+    await page.tap('[data-act=fit]');
+  };
+  await fit('left', 'cannon');
+  await page.tap('[data-slot=front]');
+  await page.tap('[data-part=swing]');
+  await page.waitForTimeout(400);
+  await shot('garage-refused');
+  const why = await page.textContent('#garage-note');
+  check('a third weapon button is refused and says what to remove', await page.isDisabled('[data-act=fit]') && /Take off/.test(why), why);
+  await fit('rear', 'mines');
+  await page.tap('[data-slot=right]');
+  await page.tap('[data-part=saw]');
+  const over = await page.textContent('#garage-note');
+  check('an over-budget part is refused and says what to remove', await page.isDisabled('[data-act=fit]') && /power/.test(over) && /Take off/.test(over), over);
+  await page.tap('#garage-go');
+  let s = await until((x) => x.phase === 'fight');
+  check('the test fight uses the build', s.robots[0].parts.length === 3, s.robots[0].parts.join(' '));
+  const big = await centre('primary');
+  const small = await centre('second');
+  const boost = await centre('boost');
+  const gap = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) - a.w / 2 - b.w / 2;
+  check('three buttons keep 12 px apart', [gap(big, small), gap(small, boost), gap(big, boost)].every((g) => g >= 12), [gap(big, small), gap(small, boost), gap(big, boost)].map((g) => g.toFixed(0)).join(' '));
+  check('fight controls do not cover each other', await clashes('#passive, #second, #pause, #primary .pips') === 0);
+  await press(1, 130, 240);
+  await drag(1, 130, 180);
+  await press(2, big.x, big.y);
+  await press(3, small.x, small.y);
+  check('stick and both weapons at once', (await until((x) => x.held.stick && x.held.primary && x.held.second, 1500)) !== null);
+  await page.waitForTimeout(500);
+  await shot('two-weapons');
+  await lift(2);
+  check('lifting one weapon keeps the other two', (await until((x) => x.held.stick && !x.held.primary && x.held.second, 1500)) !== null);
+  await lift(3);
+  await press(4, boost.x, boost.y);
+  check('a boost drops a mine', (await until((x) => x.mines > 0, 3000)) !== null);
+  await lift(4);
+  await lift(1);
+  await shot('mine');
+  await page.evaluate(() => window.finishFight(0));
+  await until((x) => x.mode === 'result');
+  await page.tap('#change');
+  check('the result leads back to the garage with the build kept', await page.isVisible('#garage') && await page.locator('.socket.empty').count() === 2);
+  await page.tap('#garage-stock');
+  check('Stock restores the original gear', await page.locator('.socket.empty').count() === 4);
+  await page.tap('#garage-back');
+  check('Back returns to the menu', await page.isVisible('#menu'));
+  await page.tap('#duel');
+  s = await until((x) => x.robots.length > 0);
+  check('a normal duel uses stock gear and one weapon button', s.robots[0].parts.join() === 'roof:cannon' && !(await page.isVisible('#second')));
+}
+
 try {
-  await page.goto(`${url}?debug`);
+  await page.goto(`${url}?debug&seed=7`);
   await page.waitForSelector('#menu:not([hidden])', { timeout: 30000 });
   await page.waitForTimeout(500);
-  if (part !== 'trial') await duelChecks();
-  if (part !== 'duel') await trialChecks();
+  if (!part || part === 'duel') await duelChecks();
+  if (!part || part === 'garage') await garageChecks();
+  if (part === undefined) await page.reload().then(() => page.waitForSelector('#menu:not([hidden])'));
+  if (!part || part === 'trial') await trialChecks();
   check('no errors and no external requests', problems.length === 0, problems.slice(0, 3).join(' | '));
 } finally {
   await browser.close();

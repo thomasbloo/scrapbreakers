@@ -2,7 +2,8 @@
 
 export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner';
 export type RigId = PlayerRigId | 'rammer' | 'sidewinder' | 'mauler';
-export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'none';
+/** What an action button does. The brake belongs to a chassis, the rest to equipment. */
+export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'shove' | 'magnet' | 'none';
 
 export interface RigDef {
   id: RigId;
@@ -18,7 +19,8 @@ export interface RigDef {
    * round to follow the nose (per second).
    */
   boost: { mult: number; duration: number; cooldown: number; steer: number; grip: number };
-  primary: PrimaryKind;
+  /** Chassis has a handbrake, which takes one of the two action buttons. */
+  brake: boolean;
   spikes: boolean;
   /** Scales the spike bonus by where it lands: on the target's nose, or its side and rear. */
   spikeScale: { front: number; flank: number };
@@ -31,7 +33,7 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'gladiator', name: 'Gladiator', hp: 110, mass: 10, maxSpeed: 10, turnDeg: 260,
     half: { x: 0.9, z: 1.2 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    primary: 'slash', spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
+    brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Sweeping blade',
     hint: 'Dodge the charge, then SLASH while its nose points away from you.',
   },
@@ -39,7 +41,7 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'juggernaut', name: 'Juggernaut', hp: 160, mass: 16, maxSpeed: 8, turnDeg: 205,
     half: { x: 1.0, z: 1.25 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    primary: 'handbrake', spikes: true, spikeScale: { front: 0.25, flank: 1.25 },
+    brake: true, spikes: true, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Front spikes',
     hint: 'Ram its side or rear with BOOST. Nose to nose hurts you more. BRAKE turns fast.',
   },
@@ -47,7 +49,7 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'gunner', name: 'Gunner', hp: 85, mass: 8, maxSpeed: 11, turnDeg: 285,
     half: { x: 0.85, z: 1.15 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    primary: 'gun', spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
+    brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Roof cannon',
     hint: 'Hold and drag GUN to aim: full damage. A quick tap aims itself but hits softer.',
   },
@@ -56,21 +58,21 @@ export const RIGS: Record<RigId, RigDef> = {
     half: { x: 0.95, z: 1.2 },
     // The charge is an ordinary boost with a locked heading: 14 m/s for 0.65 s.
     boost: { mult: 2, duration: 0.65, cooldown: 1.1, steer: 0, grip: 9 },
-    primary: 'none', spikes: true, spikeScale: { front: 1, flank: 1 },
+    brake: false, spikes: true, spikeScale: { front: 1, flank: 1 },
     signature: 'Charging spikes', hint: '',
   },
   sidewinder: {
     id: 'sidewinder', name: 'Sidewinder', hp: 170, mass: 9, maxSpeed: 9, turnDeg: 240,
     half: { x: 0.85, z: 1.25 },
     boost: { mult: 1.5, duration: 0.3, cooldown: 2, steer: 1, grip: 20 },
-    primary: 'none', spikes: false, spikeScale: { front: 1, flank: 1 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
     signature: 'Side saw', hint: '',
   },
   mauler: {
     id: 'mauler', name: 'Mauler', hp: 260, mass: 16, maxSpeed: 6.5, turnDeg: 150,
     half: { x: 1.1, z: 1.35 },
     boost: { mult: 2.15, duration: 0.65, cooldown: 1.1, steer: 0, grip: 9 },
-    primary: 'none', spikes: true, spikeScale: { front: 1, flank: 1 },
+    brake: false, spikes: true, spikeScale: { front: 1, flank: 1 },
     signature: 'Heavy spikes', hint: '',
   },
 };
@@ -106,7 +108,21 @@ export const CANNON = {
   /** Full damage is for shots the player aims. Auto-aimed taps trade power for ease. */
   damage: 8, tapDamage: 5, interval: 0.32, speed: 24, range: 14, magazine: 8, reload: 1.5,
   muzzle: 1.35, recoil: 0.45, push: 0.7,
+  /** A side mount only covers this much, centred straight out from the hull. */
+  sideArcDeg: 120,
 };
+
+/** Launches whatever is right in front of the nose. The wall does the real damage. */
+export const SHOVE = {
+  windup: 0.07, extended: 0.3, halfArcDeg: 32, reach: 2.95, damage: 6, speed: 13, stagger: 0.5, recoil: 2.5, cooldown: 2,
+};
+
+export const MAGNET = { duration: 0.6, range: 8, accel: 62, speed: 9, gap: 2.4, cooldown: 5 };
+
+/** Dropped as a boost ends. Only the other robot can set one off. */
+export const MINE = { arm: 0.5, life: 14, radius: 0.3, damage: 16, push: 6, stagger: 0.3, max: 3, enemyMax: 1 };
+
+export const COIL = { every: 4, damage: 8, range: 4.5 };
 
 export const BODY = { minClosing: 3, perSpeed: 1.4, max: 25, pairCooldown: 0.35, stagger: 0.18 };
 

@@ -19,11 +19,11 @@ const range = (d: Duel) => Math.hypot(d.foe.pos.x - d.player.pos.x, d.foe.pos.z 
 
 function useWeapon(d: Duel, cmd: Command, skill: number, rng: () => number): void {
   const p = d.player;
-  if (p.rig.primary === 'slash') {
+  if (p.actions[0]?.kind === 'slash') {
     const b = Math.abs(Duel.bearing(p, d.foe.pos));
     if (range(d) < 3.6 && b < 1.3 && p.slashCooldown <= 0 && rng() < 0.05 + skill * 0.3) cmd.attack = true;
-  } else if (p.rig.primary === 'gun') {
-    if (p.shotCooldown <= 0 && p.reload <= 0 && range(d) < CANNON.range && rng() < 0.05 + skill * 0.25) cmd.attack = true;
+  } else if (p.actions[0]?.kind === 'gun') {
+    if (p.find('cannon')!.cooldown <= 0 && p.find('cannon')!.reload <= 0 && range(d) < CANNON.range && rng() < 0.05 + skill * 0.25) cmd.attack = true;
   }
 }
 
@@ -32,7 +32,7 @@ const circler: Bot = (d, rng) => {
   const cmd = idleCommand();
   const a = headingOf(d.player.pos.x - d.foe.pos.x, d.player.pos.z - d.foe.pos.z) + 0.6;
   const f = forward(a);
-  const r = d.player.rig.primary === 'gun' ? 7 : 3.2;
+  const r = d.player.actions[0]?.kind === 'gun' ? 7 : 3.2;
   cmd.move = toward(d, clampInside({ x: d.foe.pos.x + f.x * r, z: d.foe.pos.z + f.z * r }, 1.6, d.zone));
   useWeapon(d, cmd, 1, rng);
   return cmd;
@@ -52,8 +52,8 @@ const novice: Bot = (d, rng, mem) => {
   cmd.boost = rng() < 0.008;
   const p = d.player;
   const near = Math.hypot(seen.x - p.pos.x, seen.z - p.pos.z);
-  if (p.rig.primary === 'slash' && near < 4.6 && rng() < 0.03) cmd.attack = true;
-  if (p.rig.primary === 'gun' && rng() < 0.035) cmd.attack = true;
+  if (p.actions[0]?.kind === 'slash' && near < 4.6 && rng() < 0.03) cmd.attack = true;
+  if (p.actions[0]?.kind === 'gun' && rng() < 0.035) cmd.attack = true;
   return cmd;
 };
 
@@ -76,10 +76,10 @@ const dodger = (react: number): Bot => (d, rng, mem) => {
   } else {
     mem.side = 0;
     const r = range(d);
-    const keep = p.rig.primary === 'gun' ? 8 : 0;
+    const keep = p.actions[0]?.kind === 'gun' ? 8 : 0;
     cmd.move = r > keep ? toward(d, foe.pos) : toward(d, { x: 2 * p.pos.x - foe.pos.x, z: 2 * p.pos.z - foe.pos.z }, 0.6);
     const b = Math.abs(Duel.bearing(p, foe.pos));
-    if (p.rig.primary === 'handbrake') {
+    if (p.actions[0]?.kind === 'handbrake') {
       if (b > 0.7) cmd.hold = true;
       if (b < 0.2 && r > 3 && r < 6) cmd.boost = true;
     }

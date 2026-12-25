@@ -4,8 +4,8 @@ import type { Trial } from '../run/trial';
 import type { Duel, DuelResult, WeaponId, WeaponTally } from '../sim/duel';
 import { $, WEAPON_NAMES } from './hud';
 
-export type ScreenId = 'menu' | 'salvage' | 'result' | 'paused' | 'settings';
-const SCREENS: ScreenId[] = ['menu', 'salvage', 'result', 'paused', 'settings'];
+export type ScreenId = 'menu' | 'salvage' | 'garage' | 'result' | 'paused' | 'settings';
+const SCREENS: ScreenId[] = ['menu', 'salvage', 'garage', 'result', 'paused', 'settings'];
 
 export function showScreen(id: ScreenId | null): void {
   for (const s of SCREENS) $(s).hidden = s !== id;
