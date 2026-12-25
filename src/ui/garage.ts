@@ -3,7 +3,7 @@ import {
 } from '../config/parts';
 import { RIGS, type PlayerRigId } from '../config/tuning';
 import { fitSpare, move, place, sellFitted, sellSpare, takeOff, type Loadout, type Plan } from '../run/garage';
-import type { Trial } from '../run/trial';
+import type { Run } from '../run/run';
 import { $ } from './hud';
 import { MOUNT_NAMES, controlsLine, statRows } from './stats';
 
@@ -13,39 +13,42 @@ type Item = { from: 'rig'; mount: Mount } | { from: 'spare'; index: number } | {
 
 export interface GarageHooks {
   show(fittings: Fitting[], highlight: Mount | null): void;
-  /** Leave for the salvage screen, or the menu from the test garage. */
+  /** Back to where the run was, or to the menu from the test garage. */
   back(): void;
   go(): void;
 }
 
 /**
- * Sockets on the left, the rig on the right. In a trial it works on what you
+ * Sockets on the left, the rig on the right. In a run it works on what you
  * own. From the menu it is a test garage with every part free to try.
  */
 export class GarageScreen {
-  private trial: Trial | null = null;
+  private run: Run | null = null;
   private rig: PlayerRigId = 'gladiator';
   private bench: Loadout = { hp: 1, fittings: [], spares: [], scrap: 0 };
   private undoStack: Loadout[] = [];
+  /** Changes made to a run since coming in. Undo here goes back no further. */
+  private edits = 0;
   private slot: Slot = 'front';
   private item: Item | null = null;
 
   constructor(private hooks: GarageHooks) {
-    $('garage-go').addEventListener('click', () => (this.trial && !this.trial.choice ? hooks.back() : hooks.go()));
+    $('garage-go').addEventListener('click', () => (this.run ? hooks.back() : hooks.go()));
     $('garage-back').addEventListener('click', () => hooks.back());
     $('garage-undo').addEventListener('click', () => this.undo());
     $('garage-stock').addEventListener('click', () => this.commit({ ok: true, displaced: null, loadout: { ...this.bench, fittings: STOCK[this.rig] } }));
   }
 
-  openTrial(trial: Trial): void {
-    this.trial = trial;
-    this.rig = trial.rig;
+  openRun(run: Run): void {
+    this.run = run;
+    this.edits = 0;
+    this.rig = run.rig;
     // Start on whatever is waiting in storage, since that is why people come here.
-    this.pick(trial.loadout.spares.length ? 'storage' : 'front');
+    this.pick(run.loadout.spares.length ? 'storage' : 'front');
   }
 
   openBench(rig: PlayerRigId, fittings: Fitting[]): void {
-    this.trial = null;
+    this.run = null;
     this.rig = rig;
     this.bench = { hp: RIGS[rig].hp, fittings, spares: [], scrap: 0 };
     this.undoStack = [];
@@ -53,7 +56,7 @@ export class GarageScreen {
   }
 
   get fittings(): Fitting[] { return this.loadout.fittings; }
-  private get loadout(): Loadout { return this.trial?.loadout ?? this.bench; }
+  private get loadout(): Loadout { return this.run?.loadout ?? this.bench; }
 
   private pick(slot: Slot): void {
     this.slot = slot;
@@ -69,7 +72,7 @@ export class GarageScreen {
 
   private commit(plan: Plan): void {
     if (!plan.ok) return;
-    if (this.trial) this.trial.edit(plan);
+    if (this.run) this.edits += Number(this.run.edit(plan));
     else {
       this.undoStack.push(this.bench);
       // The test garage has every part on the shelf, so it needs no storage.
@@ -79,7 +82,9 @@ export class GarageScreen {
   }
 
   private undo(): void {
-    if (this.trial) this.trial.undo();
+    if (this.run) {
+      if (this.edits > 0 && this.run.undo()) this.edits -= 1;
+    }
     else if (this.undoStack.length) this.bench = this.undoStack.pop()!;
     this.pick(this.slot);
   }
@@ -106,7 +111,7 @@ export class GarageScreen {
     if (slot === 'storage') return spares;
     const fits = (i: Item) => PARTS[this.partOf(i)].mounts.includes(slot);
     const here = l.fittings.find((f) => f.mount === slot);
-    if (!this.trial) {
+    if (!this.run) {
       return PART_IDS.filter((p) => PARTS[p].mounts.includes(slot))
         .map((part): Item => (here?.part === part ? { from: 'rig', mount: slot } : { from: 'shelf', part }));
     }
@@ -118,7 +123,7 @@ export class GarageScreen {
 
   private render(): void {
     const l = this.loadout;
-    const t = this.trial;
+    const t = this.run;
     $('garage-title').textContent = t ? 'Garage' : `${RIGS[this.rig].name} garage`;
     $('garage-sub').textContent = t ? `${l.scrap} scrap` : 'All parts are free';
 
@@ -172,11 +177,11 @@ export class GarageScreen {
     }
 
     this.details();
-    const undo = t ? t.canUndo : this.undoStack.length > 0;
+    const undo = t ? this.edits > 0 : this.undoStack.length > 0;
     $('garage-undo').hidden = !undo;
     $('garage-stock').hidden = !!t;
-    $('garage-go').textContent = !t ? 'Test fight' : t.choice ? `Fight ${t.index + 2} of 3` : 'Pick salvage';
-    $('garage-back').hidden = !!t && !t.choice;
+    $('garage-go').textContent = t ? 'Done' : 'Test fight';
+    $('garage-back').hidden = !!t;
   }
 
   private details(): void {
@@ -214,7 +219,7 @@ export class GarageScreen {
         const where = MOUNT_NAMES[mount].toLowerCase();
         if (plan.ok) {
           after = plan.loadout.fittings;
-          if (plan.displaced && this.trial) note += ` Your ${PARTS[plan.displaced].name.toLowerCase()} goes to storage.`;
+          if (plan.displaced && this.run) note += ` Your ${PARTS[plan.displaced].name.toLowerCase()} goes to storage.`;
         } else {
           note = plan.reason;
           bad = true;
@@ -222,11 +227,11 @@ export class GarageScreen {
         const taken = l.fittings.some((f) => f.mount === mount);
         act('fit', `${item.from === 'rig' ? 'Move' : taken ? 'Swap' : 'Fit'} to ${where}`, plan, true);
       } else if (item.from === 'rig') {
-        const off = this.trial ? takeOff(l, item.mount) : { ok: true as const, displaced: null, loadout: { ...l, fittings: l.fittings.filter((f) => f.mount !== item.mount) } };
-        act('off', this.trial ? 'Store' : 'Take off', off);
+        const off = this.run ? takeOff(l, item.mount) : { ok: true as const, displaced: null, loadout: { ...l, fittings: l.fittings.filter((f) => f.mount !== item.mount) } };
+        act('off', this.run ? 'Store' : 'Take off', off);
         if (!off.ok) note = off.reason;
       }
-      if (this.trial && item.from !== 'shelf' && !(item.from === 'rig' && item.mount !== slot)) {
+      if (this.run && item.from !== 'shelf' && !(item.from === 'rig' && item.mount !== slot)) {
         act('sell', `Sell for ${resale(part)}`, item.from === 'spare' ? sellSpare(l, item.index) : sellFitted(l, item.mount));
       }
     } else if (slot !== 'storage') note = 'Empty socket.';

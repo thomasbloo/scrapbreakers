@@ -1,5 +1,7 @@
+import { MODS } from '../config/mods';
 import { PARTS, PART_RULES } from '../config/parts';
-import { BLADE, CANNON, COIL, MAGNET, MATCH, SHOVE, type RigDef } from '../config/tuning';
+import { RUN } from '../config/run';
+import { BLADE, CANNON, COIL, MAGNET, SHOVE, type RigDef } from '../config/tuning';
 import type { TouchController } from '../input/touch';
 import type { View } from '../render/view';
 import type { Duel, HitInfo, SimEvent, WeaponId } from '../sim/duel';
@@ -10,6 +12,7 @@ export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.g
 
 export const WEAPON_NAMES: Record<WeaponId, string> = {
   blade: 'Blade', spikes: 'Front spikes', saw: 'Saw', cannon: 'Cannon', piston: 'Shove piston', mine: 'Mine', arc: 'Electric arc', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
+  drum: 'Crushing drum', rebound: 'Rebound', press: 'Press', fire: 'Fire vent', barrel: 'Barrel blast',
 };
 
 const ICONS: Record<string, string> = {
@@ -26,6 +29,9 @@ const INTENTS: Record<Intent, [text: string, cls: string]> = {
   telegraph: ['Aiming a charge', 'warn'], locked: ['Locked on, move!', 'danger'], charge: ['Charging', 'danger'],
   recover: ['Stalled, hit it!', 'open'],
   circle: ['Circling', ''], spinup: ['Saw spinning up', 'warn'], press: ['Cutting in, boost clear!', 'danger'],
+  aim: ['Taking aim', 'warn'], aimlock: ['Aim locked, move!', 'danger'], fire: ['Firing', 'danger'], reload: ['Reloading, rush it!', 'open'],
+  windup: ['Winding up a shove', 'warn'], shove: ['Shoving', 'danger'],
+  intake: ['Intake starting, get out!', 'warn'], suck: ['Pulling you in, boost!', 'danger'],
 };
 
 /** Write to the DOM only when something changed. */
@@ -46,7 +52,9 @@ export class Hud {
   private boost = $('boost');
   private stick = $('stick');
   private knob = $('knob');
-  private arrow = $('arrow');
+  private foes = $('foes');
+  /** One per opponent. */
+  private arrows: HTMLElement[] = [];
   private banner = $('banner');
   private passive = $('passive');
   private cache = new Cached();
@@ -64,6 +72,9 @@ export class Hud {
       holder.append(el);
       this.floats.push(el);
     }
+    const arrow = $('arrows').firstElementChild!;
+    this.arrows = [arrow, ...Array.from({ length: RUN.maxFoes - 1 }, () => arrow.cloneNode(true))] as HTMLElement[];
+    $('arrows').append(...this.arrows);
     for (const b of this.buttons) b.querySelector('.pips')!.innerHTML = '<i></i>'.repeat(CANNON.magazine);
   }
 
@@ -72,7 +83,7 @@ export class Hud {
     this.cache.reset();
     const rig: RigDef = duel.player.rig;
     $('me-name').textContent = rig.name;
-    $('foe-name').textContent = duel.foe.rig.name;
+    this.listFoes(duel);
     const actions = duel.player.actions;
     this.buttons.forEach((el, i) => {
       const kind = actions[i]?.kind;
@@ -86,13 +97,50 @@ export class Hud {
     this.passive.innerHTML = automatic.map(([id, name]) => `<div data-id="${id}">${name}<em>auto</em></div>`).join('');
     this.passive.classList.toggle('high', actions[0]?.kind === 'gun');
     this.passive.classList.toggle('top', actions.length > 1);
-    $('foe-parts').innerHTML = duel.foe.parts.map((p) => `<div data-mount="${p.mount}">${PARTS[p.part].name}<i></i></div>`).join('');
     $('round').textContent = round;
     $('me-note').textContent = '';
     this.noteLeft = this.noteDamage = this.bannerLeft = 0;
     this.banner.innerHTML = '';
     for (const f of this.floats) f.classList.remove('pop');
     this.root.hidden = false;
+  }
+
+  /** One opponent gets a full panel. Several get a slim row each, and their parts are marked in the arena. */
+  private listFoes(duel: Duel): void {
+    const list = duel.robots.slice(1);
+    const several = list.length > 1;
+    this.foes.classList.toggle('several', several);
+    this.foes.innerHTML = list.map((r) => `<div class="foe-row" data-index="${r.index}">
+      <div class="who"><b class="foe-name">${r.rig.name}</b><span></span></div>
+      <div class="hp"><i class="lag"></i><i class="fill"></i></div>
+      <div class="foe-parts">${several ? '' : r.parts.filter((p) => p.part !== 'drum')
+        .map((p) => `<div data-mount="${p.mount}">${PARTS[p.part].name}<i></i></div>`).join('')}</div>
+      <div class="note intent"></div></div>`).join('');
+  }
+
+  private updateFoe(duel: Duel, r: Robot): void {
+    const c = this.cache;
+    const row = this.foes.children[r.index - 1] as HTMLElement;
+    const f = clamp(r.hp / r.rig.hp, 0, 1);
+    c.set(`foe${r.index}`, f.toFixed(3), (v) => {
+      for (const bar of row.querySelectorAll<HTMLElement>('.hp i')) bar.style.transform = `scaleX(${v})`;
+      row.querySelector('.who span')!.textContent = `${Math.ceil(r.hp)}`;
+      row.classList.toggle('down', r.dead);
+    });
+    const intent = duel.phase === 'fight' && !r.dead ? (r.stun > 0 ? 'recover' : r.intent) : 'idle';
+    c.set(`intent${r.index}`, intent, (v) => {
+      const [text, cls] = INTENTS[v as Intent];
+      row.querySelector('.intent')!.innerHTML = text ? `<span class="${cls}"><b>${text}</b></span>` : '';
+    });
+    for (const part of r.parts) {
+      const el = row.querySelector<HTMLElement>(`[data-mount=${part.mount}]`);
+      if (!el) continue;
+      const left = part.intact ? clamp(part.durability / (PARTS[part.part].durability ?? PART_RULES.durability), 0, 1) : 0;
+      c.set(`part${r.index}-${part.mount}`, left.toFixed(2), () => {
+        el.className = !part.intact ? 'lost' : left < 0.6 ? 'worn' : '';
+        el.querySelector('i')!.style.transform = `scaleX(${left})`;
+      });
+    }
   }
 
   hide(): void { this.root.hidden = true; }
@@ -102,7 +150,11 @@ export class Hud {
       if (e.type === 'count') this.say(String(e.value), this.tip, 1.1);
       else if (e.type === 'start') this.say('Fight!', '', 0.7);
       else if (e.type === 'overtime') this.say('Overtime', 'Get to the middle. The ring is closing.', 2.8);
-      else if (e.type === 'ko') this.say('Knockout', '', 2);
+      else if (e.type === 'ko') {
+        const r = duel.robots[e.robot]!;
+        if (r.out) this.float(view, r.pos.x, r.pos.z, `${r.rig.name} down`, 'info', 24);
+        else this.say('Knockout', '', 2);
+      } else if (e.type === 'mod') this.float(view, e.at.x, e.at.z, MODS[e.mod].name, 'mod', 18);
       else if (e.type === 'result' && e.result.by === 'decision') this.say('Time', '', 1);
       else if (e.type === 'partBroken') {
         this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} destroyed`, 'part', 22);
@@ -121,12 +173,14 @@ export class Hud {
 
   private hit(h: HitInfo, view: View): void {
     const size = clamp(17 + h.damage * 0.45, 17, 34);
-    const on = h.part ? ` ${PARTS[h.part.id].name.toLowerCase()}` : h.flank ? ' flank!' : '';
+    // Rivals trading blows is their business. Showing every number would bury yours.
+    if (h.target !== 0 && h.source) return;
+    const on = h.blocked ? ' shielded' : h.part ? ` ${PARTS[h.part.id].name.toLowerCase()}` : h.flank ? ' flank!' : '';
     this.float(view, h.point.x, h.point.z, `${Math.round(h.damage)}${on}`, h.target === 0 ? 'hurt' : h.part ? 'part' : 'mine', size);
     // A scrape right after a big hit must not hide what really hurt.
     if (h.target === 0 && (h.damage >= this.noteDamage || this.noteLeft < 0.9)) {
       this.noteDamage = h.damage;
-      const where = h.weapon === 'zone' ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
+      const where = ['zone', 'press', 'fire', 'barrel'].includes(h.weapon) ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
       $('me-note').textContent = `−${Math.round(h.damage)} ${WEAPON_NAMES[h.weapon]}${where}`;
       this.noteLeft = 1.8;
     }
@@ -152,7 +206,6 @@ export class Hud {
   update(duel: Duel, view: View, touch: TouchController, size: { w: number; h: number }, dt: number): void {
     const c = this.cache;
     const p = duel.player;
-    const foe = duel.foe;
 
     if (this.noteLeft > 0 && (this.noteLeft -= dt) <= 0) {
       this.noteDamage = 0;
@@ -160,35 +213,21 @@ export class Hud {
     }
     if (this.bannerLeft > 0 && (this.bannerLeft -= dt) <= 0) this.banner.innerHTML = '';
 
-    for (const [key, r] of [['me', p], ['foe', foe]] as const) {
-      const f = clamp(r.hp / r.rig.hp, 0, 1);
-      c.set(key, f.toFixed(3), (v) => {
-        $(`${key}-fill`).style.transform = $(`${key}-lag`).style.transform = `scaleX(${v})`;
-        $(`${key}-hp`).textContent = `${Math.ceil(r.hp)}`;
-      });
-    }
+    c.set('me', clamp(p.hp / p.rig.hp, 0, 1).toFixed(3), (v) => {
+      $('me-fill').style.transform = $('me-lag').style.transform = `scaleX(${v})`;
+      $('me-hp').textContent = `${Math.ceil(p.hp)}`;
+    });
+    for (const r of duel.robots) if (r.index > 0) this.updateFoe(duel, r);
     c.set('low', String(p.hp / p.rig.hp < 0.3), (v) => this.root.classList.toggle('low', v === 'true'));
 
     const t = Math.floor(duel.time + 1e-6);
     c.set('clock', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, (v) => {
       $('time').textContent = v;
-      $('clock').classList.toggle('over', duel.time >= MATCH.overtime);
-    });
-    c.set('intent', duel.phase === 'fight' ? foe.intent : 'idle', (v) => {
-      const [text, cls] = INTENTS[v as Intent];
-      $('intent').innerHTML = text ? `<span class="${cls}"><b>${text}</b></span>` : '';
+      $('clock').classList.toggle('over', duel.time >= duel.overtimeAt);
     });
 
     this.control(this.boost, 'boost', 1 - p.boostCooldown / p.rig.boost.cooldown, p.boostCooldown <= 0, touch.boostDown);
     p.actions.forEach((a, i) => this.action(a, i, p, !!touch.buttons[i]!.press));
-    for (const part of foe.parts) {
-      const left = part.intact ? clamp(part.durability / PART_RULES.durability, 0, 1) : 0;
-      c.set(`part-${part.mount}`, left.toFixed(2), () => {
-        const el = $('foe-parts').querySelector<HTMLElement>(`[data-mount=${part.mount}]`)!;
-        el.className = !part.intact ? 'lost' : left < 0.6 ? 'worn' : '';
-        el.querySelector('i')!.style.transform = `scaleX(${left})`;
-      });
-    }
     const coil = p.find('coil');
     if (coil) {
       c.set('coil', String(coil.charge), (v) => {
@@ -207,7 +246,7 @@ export class Hud {
 
     this.placeStick(touch, size);
     this.placeAim(touch);
-    this.placeArrow(duel, view, size);
+    this.arrows.forEach((el, i) => this.placeArrow(el, i, duel, view, size));
   }
 
   /** One line shown under the countdown. */
@@ -275,13 +314,13 @@ export class Hud {
     });
   }
 
-  private placeArrow(duel: Duel, view: View, size: { w: number; h: number }): void {
-    const foe = duel.foe;
-    const at = view.project(foe.pos.x, 0.6, foe.pos.z);
+  private placeArrow(el: HTMLElement, i: number, duel: Duel, view: View, size: { w: number; h: number }): void {
+    const foe = duel.robots[i + 1];
+    const at = foe ? view.project(foe.pos.x, 0.6, foe.pos.z) : null;
     const margin = 14;
-    const off = !foe.dead && (at.x < margin || at.x > size.w - margin || at.y < margin || at.y > size.h - margin);
-    this.cache.set('arrowOn', String(off), (v) => { this.arrow.style.display = v === 'true' ? 'block' : 'none'; });
-    if (!off) return;
+    const off = !!foe && !!at && !foe.dead && (at.x < margin || at.x > size.w - margin || at.y < margin || at.y > size.h - margin);
+    this.cache.set(`arrowOn${i}`, String(off), (v) => { el.style.display = v === 'true' ? 'block' : 'none'; });
+    if (!off || !foe || !at) return;
     // Slide along the screen edge, clear of the bars above and buttons below.
     const cx = size.w / 2;
     const cy = size.h / 2;
@@ -289,8 +328,8 @@ export class Hud {
     const x = clamp(at.x, 34, size.w - 34);
     const y = clamp(at.y, 92, size.h - 130);
     const gap = Math.hypot(foe.pos.x - duel.player.pos.x, foe.pos.z - duel.player.pos.z);
-    this.arrow.style.transform = `translate(${x}px, ${y}px)`;
-    (this.arrow.firstElementChild as SVGElement).style.transform = `rotate(${angle}rad)`;
-    this.cache.set('arrowGap', `${Math.round(gap)}m`, (v) => { this.arrow.lastElementChild!.textContent = v; });
+    el.style.transform = `translate(${x}px, ${y}px)`;
+    (el.firstElementChild as SVGElement).style.transform = `rotate(${angle}rad)`;
+    this.cache.set(`arrowGap${i}`, `${Math.round(gap)}m`, (v) => { el.lastElementChild!.textContent = v; });
   }
 }

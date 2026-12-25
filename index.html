@@ -19,15 +19,10 @@
       <div id="me-note" class="note" aria-live="polite"></div>
     </section>
     <div id="clock"><span id="time">0:00</span><small id="round"></small></div>
-    <section class="bar foe">
-      <div class="who"><b id="foe-name"></b><span id="foe-hp"></span></div>
-      <div class="hp"><i id="foe-lag"></i><i id="foe-fill"></i></div>
-      <div id="foe-parts"></div>
-      <div id="intent" class="note"></div>
-    </section>
+    <section id="foes" class="bar foe"></section>
     <button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>
 
-    <div id="arrow"><svg viewBox="0 0 40 40"><path d="M36 20 10 34l6-14-6-14z"/></svg><span></span></div>
+    <div id="arrows"><div class="arrow"><svg viewBox="0 0 40 40"><path d="M36 20 10 34l6-14-6-14z"/></svg><span></span></div></div>
     <div id="floats"></div>
     <div id="banner"></div>
 
@@ -55,23 +50,52 @@
   </div>
 
   <main id="menu" class="screen" hidden>
-    <header><h1>Scrapbreakers</h1><p>Three fights, one hull. Salvage as you go.</p></header>
+    <header><h1>Scrapbreakers</h1><p id="tagline"></p></header>
     <div id="rigs" role="radiogroup" aria-label="Rig"></div>
     <footer>
       <p id="hint"></p>
-      <button id="duel" class="alt">Single duel</button>
-      <button id="fight" class="go">Start trial</button>
+      <button id="new-run" class="alt" hidden>New run</button>
+      <button id="fight" class="go">Start run</button>
     </footer>
-    <div class="corner"><button id="open-garage" class="plain">Garage</button><button id="open-settings" class="plain">Settings</button></div>
+    <div class="corner"><button id="duel" class="plain">Single fight</button><button id="open-garage" class="plain">Garage</button><button id="open-settings" class="plain">Settings</button></div>
   </main>
 
-  <section id="salvage" class="screen" hidden>
+  <section id="setup" class="screen" hidden>
+    <header><h2>Single fight</h2></header>
+    <div class="grids">
+      <h3>Against</h3><div id="setup-foes" class="grid" role="radiogroup" aria-label="Opponents"></div>
+      <h3>Arena</h3><div id="setup-arenas" class="grid" role="radiogroup" aria-label="Arena"></div>
+    </div>
+    <footer><button id="setup-back" class="alt">Back</button><p id="setup-note"></p><button id="setup-go" class="go">Fight</button></footer>
+  </section>
+
+  <section id="stop" class="screen bay" hidden>
+    <header><h2 id="stop-title"></h2><p id="stop-sub"></p></header>
+    <div id="stop-list" class="offers" role="radiogroup" aria-labelledby="stop-title"></div>
+    <aside><dl id="stop-stats" class="stats"></dl><div class="act"><p id="stop-note" class="hintline"></p><div id="stop-mounts" class="mounts" role="group" aria-label="Mount"></div><div id="stop-acts" class="acts"></div></div></aside>
+    <footer>
+      <p id="stop-hull"></p>
+      <button id="stop-undo" class="alt">Undo</button>
+      <button id="stop-garage" class="alt">Garage</button>
+      <button id="stop-go" class="go"></button>
+    </footer>
+  </section>
+
+  <section id="crown" class="screen sheet" hidden>
+    <div class="card won">
+      <h2>Harvester down</h2>
+      <p id="crown-line"></p>
+      <dl id="crown-figures" class="figures"></dl>
+      <div class="row"><button id="keep-fighting" class="go">Keep fighting</button><button id="bank" class="alt">Bank this run</button></div>
+    </div>
+  </section>
+
+  <section id="salvage" class="screen bay" hidden>
     <header><h2 id="salvage-title"></h2><p id="salvage-sub"></p></header>
-    <div id="offers" role="radiogroup" aria-label="Salvage"></div>
-    <aside><dl id="stats" class="stats"></dl><div class="act"><p id="salvage-note" class="hintline"></p><div id="mounts" role="group" aria-label="Mount"></div></div></aside>
+    <div id="offers" class="offers" role="radiogroup" aria-label="Salvage"></div>
+    <aside><dl id="stats" class="stats"></dl><div class="act"><p id="salvage-note" class="hintline"></p><div id="mounts" class="mounts" role="group" aria-label="Mount"></div></div></aside>
     <footer>
       <p id="salvage-next"></p>
-      <button id="salvage-undo" class="alt" hidden>Undo</button>
       <button id="salvage-garage" class="alt">Garage</button>
       <button id="salvage-go" class="go"></button>
     </footer>
@@ -83,7 +107,7 @@
       <div id="sockets" role="radiogroup" aria-label="Socket"></div>
       <div id="choices" role="radiogroup" aria-label="Part"></div>
     </div>
-    <aside><dl id="garage-stats" class="stats"></dl><div class="act"><p id="garage-note" class="hintline"></p><div id="garage-acts"></div></div></aside>
+    <aside><dl id="garage-stats" class="stats"></dl><div class="act"><p id="garage-note" class="hintline"></p><div id="garage-acts" class="acts"></div></div></aside>
     <footer>
       <button id="garage-back" class="alt">Back</button>
       <p id="garage-controls"></p>
@@ -96,8 +120,9 @@
   <section id="result" class="screen sheet" hidden>
     <div class="card">
       <h2 id="verdict"></h2>
+      <p id="new-best">New best run!</p>
       <p id="reason"></p>
-      <dl id="figures"></dl>
+      <dl id="figures" class="figures"></dl>
       <div class="tables"><div id="dealt"></div><div id="taken"></div></div>
       <div class="row"><button id="rematch" class="go">Rematch</button><button id="change" class="alt">Change rig</button></div>
     </div>

@@ -1,11 +1,13 @@
-import { TRIAL } from '../config/parts';
+import { MODS } from '../config/mods';
+import { PART_IDS } from '../config/parts';
 import { PLAYER_RIGS, RIGS, type PlayerRigId } from '../config/tuning';
-import type { Trial } from '../run/trial';
+import type { RunState } from '../run/run';
+import type { Record as Best, Score } from '../run/save';
 import type { Duel, DuelResult, WeaponId, WeaponTally } from '../sim/duel';
 import { $, WEAPON_NAMES } from './hud';
 
-export type ScreenId = 'menu' | 'salvage' | 'garage' | 'result' | 'paused' | 'settings';
-const SCREENS: ScreenId[] = ['menu', 'salvage', 'garage', 'result', 'paused', 'settings'];
+const SCREENS = ['menu', 'setup', 'salvage', 'stop', 'garage', 'crown', 'result', 'paused', 'settings'] as const;
+export type ScreenId = (typeof SCREENS)[number];
 
 export function showScreen(id: ScreenId | null): void {
   for (const s of SCREENS) $(s).hidden = s !== id;
@@ -46,38 +48,74 @@ function table(title: string, tally: Partial<Record<WeaponId, WeaponTally>>, sel
   return `<table><caption>${title}</caption>${rows.join('') || '<tr><td>No damage</td></tr>'}</table>`;
 }
 
-/** One sheet for a single duel and for the end of a trial. */
-export function fillResult(r: DuelResult, duel: Duel, trial: Trial | null): void {
-  const foe = duel.foe.rig.name;
+const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+const figure = (k: string, v: string): string => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+const scoreLine = (s: Pick<Score, 'wins' | 'elites' | 'time'>): string => `${plural(s.wins, 'win')}, ${plural(s.elites, 'elite')}, ${clock(s.time)}`;
+
+/** Menu state that depends on what is saved. */
+export function fillMenu(saved: RunState | null, record: Best, lasting: boolean): void {
+  $('tagline').textContent = !lasting ? 'This browser blocks saving. Keep the page open.' : record.best ? `Best: ${scoreLine(record.best)}. Parts found: ${record.discovered.length}/${PART_IDS.length}`
+    : 'Six fights to the Harvester, on one hull.';
+  $('fight').innerHTML = saved ? `Continue run<small>${RIGS[saved.rig].name}, fight ${saved.fight}</small>` : 'Start run';
+  $('new-run').hidden = !saved;
+  $('new-run').textContent = 'New run';
+}
+
+/** The boss is down. Stop here, or see how far it goes. */
+export function fillCrown(s: RunState, best: boolean): void {
+  $('crown-line').textContent = `${best ? 'Your best run yet. ' : ''}Stop now with this result, or fight on for a higher score with everything you have built.`;
+  $('crown-figures').innerHTML = figure('Fights won', String(s.wins)) + figure('Elites', String(s.elites)) + figure('Fighting time', clock(s.time));
+}
+
+/** What the player faced, as one name. */
+const facing = (duel: Duel): string => (duel.robots.length > 2 ? 'opponents' : duel.foe.rig.name);
+
+/** One sheet for a single fight and for the end of a run. A banked run has no fight to describe. */
+export function fillResult(r: DuelResult | null, duel: Duel | null, run: { state: RunState; best: boolean } | null): void {
+  const s = run?.state;
+  $('rematch').textContent = run ? 'New run' : 'Rematch';
+  $('figures').innerHTML = '';
+  if (s) {
+    $('figures').innerHTML = figure('Fights won', String(s.wins)) + figure('Elites', String(s.elites)) + figure('Fighting time', clock(s.time))
+      + (s.mods.length ? figure('Modifiers', s.mods.map((m) => MODS[m].name).join(', ')) : '');
+  }
+  $('dealt').innerHTML = $('taken').innerHTML = '';
+  $('new-best').hidden = !run?.best;
+  if (!r || !duel) {
+    $('result').querySelector('.card')!.className = 'card won';
+    $('verdict').textContent = 'Run banked';
+    $('reason').textContent = s ? `${scoreLine(s)}.` : '';
+    return;
+  }
+  const foe = facing(duel);
+  const theirs = duel.robots.length > 2 ? 'their' : 'its';
   const card = $('result').querySelector('.card')!;
   card.className = `card ${r.winner === 0 ? 'won' : r.winner === 1 ? 'lost' : 'drew'}`;
-  $('verdict').textContent = trial?.phase === 'won' ? 'Trial won' : r.winner === 0 ? 'You win' : r.winner === 1 ? 'Wrecked' : 'Draw';
-  $('rematch').textContent = trial ? 'New trial' : 'Rematch';
+  $('verdict').textContent = run ? 'Wrecked' : r.winner === 0 ? 'You win' : r.winner === 1 ? 'Wrecked' : 'Draw';
 
-  const pct = (i: 0 | 1) => Math.round((r.hp[i] / duel.robots[i].rig.hp) * 100);
+  const pct = (i: 0 | 1) => Math.round(r.share[i] * 100);
   let why: string;
   const last = r.finalHit[r.winner === 0 ? 1 : 0];
   if (r.by === 'decision') {
-    why = `Time ran out. You had ${pct(0)}% health left, the ${foe} ${pct(1)}%.`;
+    why = `Time ran out. You had ${pct(0)}% health left, the ${duel.robots.length > 2 ? 'healthiest opponent' : foe} ${pct(1)}%.`;
   } else if (r.winner === null) {
     why = 'Both machines broke in the same instant.';
   } else if (last) {
     const amount = Math.max(1, Math.round(last.damage));
-    const side = last.side === 'front' ? 'head-on' : last.side === 'rear' ? 'from behind' : `on ${r.winner === 0 ? 'its' : 'your'} ${last.side} side`;
+    const side = last.side === 'front' ? 'head-on' : last.side === 'rear' ? 'from behind' : `on ${r.winner === 0 ? theirs : 'your'} ${last.side} side`;
     const weapon = WEAPON_NAMES[last.weapon].toLowerCase();
-    if (last.weapon === 'zone') why = `The closing ring finished ${r.winner === 0 ? `the ${foe}` : 'you'} off.`;
-    else if (last.weapon === 'wall') why = `${r.winner === 0 ? `The ${foe}` : 'You'} hit the wall for the last ${amount} damage.`;
-    else why = `Final hit: ${r.winner === 0 ? 'your' : `the ${foe}'s`} ${weapon}, ${side}, for ${amount}.`;
+    const loser = r.winner === 0 ? `the ${duel.robots[last.target]!.rig.name}` : 'you';
+    const killer = last.source === null ? '' : last.source === 0 ? 'your' : `the ${duel.robots[last.source]!.rig.name}'s`;
+    if (last.weapon === 'zone') why = `The closing ring finished ${loser} off.`;
+    else if (last.weapon === 'press' || last.weapon === 'fire' || last.weapon === 'barrel') why = `A ${weapon} finished ${loser} off for ${amount}.`;
+    else if (last.weapon === 'wall') why = `${loser[0]!.toUpperCase()}${loser.slice(1)} hit the wall for the last ${amount} damage.`;
+    else why = `Final hit: ${killer} ${weapon}, ${side}, for ${amount}.`;
   } else why = '';
   $('reason').textContent = why;
 
   const best = r.bestImpact ? `${Math.round(r.bestImpact.damage)} at ${r.bestImpact.speed.toFixed(1)} m/s` : 'None';
-  const figure = (k: string, v: string) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-  if (trial) {
-    $('figures').innerHTML = figure('Fights won', `${trial.victories} of ${TRIAL.fights.length}`)
-      + figure('Total time', `${trial.totalTime.toFixed(1)} s`) + figure('Scrap', String(trial.loadout.scrap)) + figure('Best impact', best);
-  } else $('figures').innerHTML =
-    `<div><dt>Time</dt><dd>${r.time.toFixed(1)} s</dd></div><div><dt>Best impact</dt><dd>${best}</dd></div>`;
-  $('dealt').innerHTML = table(`Damage to the ${foe}`, r.taken[1], ' (its own)');
+  if (!run) $('figures').innerHTML = figure('Time', `${r.time.toFixed(1)} s`) + figure('Best impact', best);
+  $('dealt').innerHTML = table(`Damage to the ${foe}`, r.taken[1], ` (${theirs} own)`);
   $('taken').innerHTML = table('Damage to you', r.taken[0], '');
 }
