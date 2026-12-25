@@ -1,7 +1,8 @@
 // Every gameplay number lives here. Units: metres, seconds, degrees, HP.
 
 export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner';
-export type RigId = PlayerRigId | 'rammer' | 'sidewinder' | 'mauler';
+export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'drone' | 'bruiser' | 'bulwark' | 'harvester';
+export type RigId = PlayerRigId | EnemyId;
 /** What an action button does. The brake belongs to a chassis, the rest to equipment. */
 export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'shove' | 'magnet' | 'none';
 
@@ -24,6 +25,8 @@ export interface RigDef {
   spikes: boolean;
   /** Scales the spike bonus by where it lands: on the target's nose, or its side and rear. */
   spikeScale: { front: number; flank: number };
+  /** Built-in plating: share of damage stopped, by side. */
+  armor?: Partial<Record<'front' | 'left' | 'right' | 'rear', number>>;
   signature: string;
   hint: string;
 }
@@ -74,6 +77,41 @@ export const RIGS: Record<RigId, RigDef> = {
     boost: { mult: 2.15, duration: 0.65, cooldown: 1.1, steer: 0, grip: 9 },
     brake: false, spikes: true, spikeScale: { front: 1, flank: 1 },
     signature: 'Heavy spikes', hint: '',
+  },
+  marksman: {
+    id: 'marksman', name: 'Marksman', hp: 120, mass: 8, maxSpeed: 8, turnDeg: 230,
+    half: { x: 0.85, z: 1.2 },
+    boost: { mult: 1.6, duration: 0.3, cooldown: 3.5, steer: 1.5, grip: 24 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Side cannon', hint: '',
+  },
+  drone: {
+    id: 'drone', name: 'Drone', hp: 65, mass: 5, maxSpeed: 8, turnDeg: 270,
+    half: { x: 0.62, z: 0.85 },
+    boost: { mult: 1.7, duration: 0.55, cooldown: 1.4, steer: 0, grip: 9 },
+    brake: false, spikes: false, spikeScale: { front: 0.6, flank: 0.6 },
+    signature: 'Swarms', hint: '',
+  },
+  bruiser: {
+    id: 'bruiser', name: 'Bruiser', hp: 190, mass: 14, maxSpeed: 7.5, turnDeg: 200,
+    half: { x: 1.0, z: 1.2 },
+    boost: { mult: 1.5, duration: 0.3, cooldown: 3, steer: 1, grip: 20 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Shove piston', hint: '',
+  },
+  bulwark: {
+    id: 'bulwark', name: 'Bulwark', hp: 230, mass: 17, maxSpeed: 5.5, turnDeg: 95,
+    half: { x: 1.1, z: 1.3 },
+    boost: { mult: 1.5, duration: 0.3, cooldown: 4, steer: 1, grip: 20 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 }, armor: { front: 0.75 },
+    signature: 'Shielded nose', hint: '',
+  },
+  harvester: {
+    id: 'harvester', name: 'Harvester', hp: 260, mass: 16, maxSpeed: 4.6, turnDeg: 120,
+    half: { x: 1.3, z: 1.5 },
+    boost: { mult: 2.5, duration: 0.7, cooldown: 1.4, steer: 0, grip: 9 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Crushing drum', hint: '',
   },
 };
 
@@ -165,6 +203,45 @@ export const SIDEWINDER_AI = {
   /** Saw jammed, no drive: the moment to hit back. */
   recover: 1.3,
   openingGrace: 1.2,
+};
+
+/** Keeps its left side, and the cannon on it, toward you from as far as it can. */
+export const MARKSMAN_AI = {
+  range: 8.5, wait: [0.5, 1.1] as [number, number], openingGrace: 1.4,
+  /** Aim line shown, then frozen for the last part, then three shots along it. */
+  telegraph: 0.8, locked: 0.3, burst: 3, bursts: 2, reload: 1.9, shotDamage: 6,
+};
+
+/** Walks up, winds up, shoves. A miss leaves it open. */
+export const BRUISER_AI = {
+  openingGrace: 1.2, windup: 0.55, reach: 2.9, whiff: 1.5, landed: 0.7,
+  /** The Bulwark waits longer and stays stuck longer. */
+  heavyWindup: 0.7, heavyWhiff: 2.1,
+  /** Pressed this long without a clean shove, it backs off for `breakTime`. */
+  patience: 0.6, breakTime: 0.8,
+};
+
+export const HARVESTER_AI = {
+  openingGrace: 1.6, warn: 1, pull: 1.5, recover: 2, wait: 1, startRange: 7.5,
+  range: 9, halfDeg: 34, narrowDeg: 16,
+  /** Below this share of its health it mixes in charges. */
+  rage: 0.5, chargeWarn: 0.85, chargeLock: 0.35, stall: 1.9,
+  /** Strong enough to beat plain driving, not a boost. */
+  speed: 6.5, accel: 24,
+  /** Circled this long, it drives clear for `breakTime`. */
+  patience: 1.6, breakTime: 0.9,
+};
+
+/** The Harvester's nose. Bites like a slow, heavy saw while it runs. */
+export const DRUM = { damage: 6, interval: 0.35, reach: 0.2 };
+
+/** Fights with several robots. */
+export const CROWD = {
+  /** How many of one team may be attacking at a time, so there is always a way out. */
+  attackers: 1,
+  /** Extra seconds before overtime for each opponent after the first, and for a boss. */
+  extraTime: 20, bossTime: 30,
+  retarget: 1.6,
 };
 
 export const TOUCH = {

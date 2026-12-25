@@ -1,0 +1,186 @@
+// Headless runs with scripted drivers. Guides tuning only.
+//   run-balance.ts <rig> [runs]            whole runs, up to fight 12
+//   run-balance.ts <rig> each [fights]     every encounter on its own, at full health with stock gear
+import { ARENAS } from '../src/config/arenas';
+import { RUN } from '../src/config/run';
+import { BLADE, CANNON, SIM, type PlayerRigId } from '../src/config/tuning';
+import { encounterName, specsFor, type Encounter } from '../src/run/encounters';
+import { Run } from '../src/run/run';
+import { steerClear } from '../src/sim/ai';
+import { idleCommand, type Command } from '../src/sim/drive';
+import { Duel, type DuelOptions } from '../src/sim/duel';
+import { forward, headingOf, makeRng, wrapAngle, type Vec2 } from '../src/sim/math';
+import { initPhysics } from '../src/sim/physics';
+import { clampInside, insideMargin } from '../src/sim/rules';
+
+/** `keep` holds fire unless the part it wants is safe. */
+interface Skill { react: number; aimError: number; dodge: boolean; press: number; keep?: boolean; /** Works round shielded and dangerous noses. */ flank?: boolean }
+const DRIVERS: Record<string, Skill> = {
+  clumsy: { react: 0.6, aimError: 0.9, dodge: false, press: 0.04 },
+  learner: { react: 0.5, aimError: 0.45, dodge: true, press: 0.1 },
+  practised: { react: 0.3, aimError: 0.2, dodge: true, press: 0.25 },
+  flanker: { react: 0.3, aimError: 0.2, dodge: true, press: 0.25, flank: true },
+  keeper: { react: 0.3, aimError: 0.2, dodge: true, press: 0.25, keep: true },
+};
+
+/** Drives from what it saw `react` seconds ago, with a wandering thumb. */
+function makeDriver(skill: Skill, rng: () => number) {
+  const seen: { pos: Vec2; heading: number; intent: string }[] = [];
+  let wander = 0;
+  let side = 0;
+  let n = 0;
+  return (d: Duel): Command => {
+    const cmd = idleCommand();
+    const p = d.player;
+    seen.push({ pos: { ...d.foe.pos }, heading: d.foe.heading, intent: d.foe.intent });
+    if (seen.length > skill.react / SIM.dt) seen.shift();
+    const foe = seen[0]!;
+    if (n++ % 25 === 0) wander = (rng() - 0.5) * 2 * skill.aimError;
+    const f = forward(foe.heading);
+    const dx = p.pos.x - foe.pos.x;
+    const dz = p.pos.z - foe.pos.z;
+    const r = Math.hypot(dx, dz) || 1;
+    const lateral = dx * f.z - dz * f.x; // positive on the enemy's left
+    const lane = ['telegraph', 'locked', 'charge'].includes(foe.intent);
+    const cutting = ['spinup', 'press'].includes(foe.intent);
+    let goal: Vec2 = foe.pos;
+    let urgent = false;
+    if (skill.dodge && lane) {
+      side ||= lateral >= 0 ? 1 : -1;
+      goal = { x: p.pos.x + f.z * side * 4, z: p.pos.z - f.x * side * 4 };
+      if (insideMargin(goal, d.zone) < 0.5) side *= -1;
+      urgent = Math.abs(lateral) < 1.8 && r < 9;
+    } else {
+      side = 0;
+      const gun = p.actions[0]?.kind === 'gun';
+      if (skill.dodge && cutting) goal = gun ? { x: p.pos.x + dx, z: p.pos.z + dz } : { x: foe.pos.x + f.z * 2.4 - f.x, z: foe.pos.z - f.x * 2.4 - f.z };
+      else if (gun && r < 7) goal = { x: p.pos.x + dx, z: p.pos.z + dz };
+    }
+    // Shoves, aim lines and the intake: step across, or run from the pull.
+    const f0 = foe.intent;
+    if (skill.dodge && (f0 === 'windup' || f0 === 'aimlock' || f0 === 'fire' || f0 === 'intake' || f0 === 'suck')) {
+      const s = lateral >= 0 ? 1 : -1;
+      goal = { x: p.pos.x + f.z * s * 4 + dx * 0.4, z: p.pos.z - f.x * s * 4 + dz * 0.4 };
+      urgent = f0 === 'suck' && r < 5;
+    }
+    const nose = d.foe.rig.id === 'harvester' || d.foe.rig.id === 'bulwark';
+    const melee = p.actions[0]?.kind !== 'gun';
+    if (skill.flank && nose && melee && !lane) {
+      // Work round to a side, just outside its hull, then turn in on it.
+      const s = lateral >= 0 ? 1 : -1;
+      const beside = Math.abs(lateral) > d.foe.rig.half.x + 0.9 && Math.abs(dx * f.x + dz * f.z) < 2;
+      const reach = p.rig.spikes ? 5.5 : 3;
+      if (!beside || r < (p.rig.spikes ? 3 : 1.5)) goal = { x: foe.pos.x + f.z * s * reach - f.x, z: foe.pos.z - f.x * s * reach - f.z };
+      const inCone = (f0 === 'intake' || f0 === 'suck') && dx * f.x + dz * f.z > 0 && Math.abs(lateral) < r * 0.6;
+      if (inCone) {
+        goal = { x: p.pos.x + f.z * s * 5, z: p.pos.z - f.x * s * 5 };
+        urgent = true;
+      }
+    }
+    // With a salvaged saw: once close to a target that is not charging, keep that side on it.
+    const saw = p.parts.find((x) => x.part === 'saw');
+    if (saw && !lane && !cutting && r < 4.5 && p.actions[0]?.kind !== 'gun') {
+      const s = saw.mount === 'left' ? -1 : 1;
+      const u = { x: -dx / r, z: -dz / r };
+      const lean = Math.max(-1, Math.min(1.2, (r - 1.9) / 1.6));
+      goal = { x: p.pos.x + (u.z * s + u.x * lean) * 4, z: p.pos.z + (-u.x * s + u.z * lean) * 4 };
+    }
+    goal = clampInside(goal, 1.4, d.zone);
+    const h = headingOf(goal.x - p.pos.x, goal.z - p.pos.z) + wander;
+    cmd.move = forward(h);
+    const bearing = Math.abs(wrapAngle(headingOf(-dx, -dz) - p.heading));
+    cmd.boost = p.boostCooldown <= 0 && (urgent ? rng() < 0.3 : p.rig.spikes && bearing < 0.35 && r > 3 && r < 6.5 && rng() < skill.press);
+    if (p.actions[0]?.kind === 'slash') cmd.attack = r < BLADE.reach + 0.8 && bearing < 1.3 && rng() < skill.press;
+    if (p.actions[0]?.kind === 'gun' && r < CANNON.range) {
+      cmd.aim = headingOf(-dx, -dz) + wander * 0.35;
+      cmd.fire = true;
+    }
+    if (p.actions[0]?.kind === 'handbrake') cmd.hold = !lane && bearing > 1.2;
+    if (skill.keep) {
+      // Wanted: the Sidewinder's saw, or the back half of a Rammer.
+      const [ux, uz] = [dx * f.z - dz * f.x, dx * f.x + dz * f.z];
+      const danger = d.foe.rig.id === 'sidewinder' ? ux < 0 && Math.abs(uz) < -ux * 1.6 : uz < 0 && Math.abs(ux) < -uz * 0.9;
+      if (danger) {
+        cmd.attack = false;
+        cmd.fire = false;
+      }
+    }
+    if (skill.dodge) steerClear(d, p, cmd);
+    return cmd;
+  };
+}
+
+await initPhysics();
+const rig = (process.argv[2] ?? 'gladiator') as PlayerRigId;
+const each = process.argv[3] === 'each';
+const N = Number(process.argv[each ? 4 : 3] ?? (each ? 16 : 24));
+const med = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1]!.toFixed(0) : '-');
+
+function fight(e: Encounter, n: number, seed: number, skill: Skill, extra: Partial<DuelOptions> = {}) {
+  const d = new Duel(rig, {
+    seed, countdown: 0, enemies: specsFor(e, n), freeForAll: e.freeForAll, arena: e.arena, attackers: n >= RUN.pairsFrom ? 2 : 1, ...extra,
+  });
+  const drive = makeDriver(skill, makeRng(seed * 13 + 5));
+  while (d.phase !== 'over') {
+    d.step(drive(d));
+    d.drainEvents();
+  }
+  const r = d.result!;
+  d.dispose();
+  return r;
+}
+
+if (each) {
+  const { encountersFor } = await import('../src/run/encounters');
+  for (let n = 1; n <= RUN.boss; n++) {
+    for (const [i] of encountersFor(1, n).entries()) {
+      for (const who of ['learner', 'practised', 'flanker']) {
+        const secs: number[] = [];
+        let wins = 0;
+        const hurt: Record<string, number> = {};
+        for (let s = 1; s <= N; s++) {
+          const r = fight(encountersFor(s, n)[i]!, n, s * 31, DRIVERS[who]!);
+          secs.push(r.time);
+          if (r.winner === 0) wins++;
+          for (const [w, t] of Object.entries(r.taken[0])) hurt[w] = (hurt[w] ?? 0) + t.damage / N;
+        }
+        const e = encountersFor(1, n)[i]!;
+        const by = Object.entries(hurt).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([w, x]) => `${w} ${x.toFixed(0)}`).join(', ');
+        console.log(rig.padEnd(11), String(n), `${e.freeForAll ? '3-way ' : ''}${encounterName(e)}`.padEnd(30), ARENAS[e.arena].name.padEnd(15), who.padEnd(10), `${Math.round((wins / N) * 100)}%`.padStart(5), `${med(secs)} s`.padStart(6), ' hurt by', by);
+      }
+    }
+  }
+} else {
+  for (const [name, skill] of Object.entries(DRIVERS)) {
+    const reached: number[] = [];
+    const scrap: number[] = [];
+    const secs: number[] = [];
+    for (let seed = 1; seed <= N; seed++) {
+      const run = Run.start(rig, seed * 977);
+      for (let guard = 0; guard < 200 && !run.over && run.state.wins < 12; guard++) {
+        const s = run.state;
+        if (s.phase === 'fight') {
+          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods });
+          run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage });
+        } else if (s.phase === 'salvage') {
+          run.choose(run.recommend());
+          run.proceed();
+        } else if (s.phase === 'crown') run.keepFighting();
+        else if (s.phase === 'mods') run.takeMod(s.modOffers[0]!);
+        else if (s.phase === 'shop') {
+          scrap.push(s.loadout.scrap);
+          while (run.loadout.hp < run.maxHp * 0.8 && run.repair());
+          for (let i = 0; i < 3; i++) if (run.state.shop!.parts[i]) run.buyPart(i, run.bestSpot(run.state.shop!.parts[i]!));
+          run.proceed();
+        } else if (s.phase === 'route') {
+          run.pick(seed % s.options.length);
+          run.enter();
+        }
+      }
+      reached.push(run.state.wins);
+      secs.push(run.state.time);
+    }
+    const past = (n: number) => `${Math.round((reached.filter((w) => w >= n).length / N) * 100)}%`.padStart(5);
+    console.log(rig.padEnd(11), name.padEnd(10), 'won at least', [1, 2, 3, 4, 5, 6, 9, 12].map((n) => `${n}:${past(n)}`).join(' '), ` fighting ${med(secs)} s`, ` scrap at shops ${med(scrap)}`);
+  }
+}

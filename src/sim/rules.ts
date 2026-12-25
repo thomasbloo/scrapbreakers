@@ -12,9 +12,9 @@ export function spikeDamage(closing: number): number {
   return Math.round(Math.min(SPIKES.base + SPIKES.perSpeed * closing, SPIKES.max));
 }
 
-export function wallDamage(normalSpeed: number): number {
-  if (normalSpeed <= WALL.minSpeed) return 0;
-  return Math.round(Math.min((normalSpeed - WALL.minSpeed) * WALL.perSpeed, WALL.max));
+export function wallDamage(normalSpeed: number, wall: { minSpeed: number; perSpeed: number; max: number } = WALL): number {
+  if (normalSpeed <= wall.minSpeed) return 0;
+  return Math.round(Math.min((normalSpeed - wall.minSpeed) * wall.perSpeed, wall.max));
 }
 
 /**
@@ -49,10 +49,21 @@ export function hitSide(pos: Vec2, heading: number, point: Vec2): HitSide {
   return left > 0 ? 'left' : 'right';
 }
 
-/** Scale of the safe area at a given fight time: 1 is the whole arena. */
-export function zoneScale(time: number): number {
+/** Scale of the safe area at a given fight time: 1 is the whole arena. A long fight passes its extra seconds in. */
+export function zoneScale(fightTime: number, extra = 0): number {
+  const time = fightTime - extra;
   const t = clamp((time - MATCH.shrinkStart) / (MATCH.shrinkEnd - MATCH.shrinkStart), 0, 1);
   return lerp(1, MATCH.minZoneScale, t);
+}
+
+/** Distance from a point to a hull's footprint, zero inside it. */
+export function footprintGap(p: Vec2, pos: Vec2, heading: number, half: { x: number; z: number }): number {
+  const f = forward(heading);
+  const dx = p.x - pos.x;
+  const dz = p.z - pos.z;
+  const along = Math.max(0, Math.abs(dx * f.x + dz * f.z) - half.z);
+  const across = Math.max(0, Math.abs(dx * f.z - dz * f.x) - half.x);
+  return Math.hypot(along, across);
 }
 
 /** Positive inside a chamfered rectangle: distance-like margin to its edge. */

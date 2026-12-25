@@ -1,10 +1,15 @@
-import { PART_RULES, actionsOf, type Fitting, type Mount, type PartId } from '../config/parts';
+import { PARTS, PART_RULES, actionsOf, type Fitting, type Mount, type PartId } from '../config/parts';
 import { CANNON, type PrimaryKind, type RigDef } from '../config/tuning';
 import type { Vec2 } from './math';
 import type { HullBody } from './physics';
 
 export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
-  | 'circle' | 'spinup' | 'press';
+  | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck';
+
+/** Attacks in progress. Team mates wait their turn, and nothing steers mid-attack. */
+export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([
+  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck',
+]);
 
 export interface RobotPart extends Fitting {
   /** Remaining durability. Infinite for player gear, which cannot break yet. */
@@ -20,6 +25,8 @@ export interface RobotPart extends Fitting {
   active: number;
   /** This sweep or shove has already landed. */
   landed: boolean;
+  /** Robots this sweep has already cut. */
+  struck: number[];
   /** Guns only: world heading of the barrel, and its magazine. */
   turret: number;
   ammo: number;
@@ -28,6 +35,9 @@ export interface RobotPart extends Fitting {
   /** Coils only: touches counted toward the next arc. */
   charge: number;
 }
+
+/** Where a hit came from: the first hit in the chain and every effect it has already passed through. */
+export interface Chain { root: number; via: string[] }
 
 /** One action button. The brake has no part behind it. */
 export interface Action { kind: PrimaryKind; part: RobotPart | null }
@@ -63,19 +73,36 @@ export class Robot {
   /** Fight time of the most recent hard impact of any kind. */
   lastImpactAt = -Infinity;
   outside = false;
+  /** Destruction has been announced. */
+  fallen = false;
+  /** Destroyed while the fight goes on: off the floor and out of play. */
+  out = false;
+  /** Seconds left without power. */
+  stun = 0;
+  /** Sliding from a shove: by whom, and for how long it still counts. */
+  launched: { by: number; left: number; chain: Chain } | null = null;
+  /** Velocity a conveyor is adding this step. */
+  carry: Vec2 = { x: 0, z: 0 };
+  /** When it was last allowed to start an attack. */
+  attackGranted = -Infinity;
+  /** Next burn from a fire vent. */
+  burn = 0;
 
   intent: Intent = 'idle';
   /** Announced attack line, drawn on the floor. */
   chargeLine: { heading: number; length: number } | null = null;
+  /** Pull cone, announced and then running. */
+  intake: { on: boolean; half: number } | null = null;
 
-  constructor(public rig: RigDef, readonly index: 0 | 1, readonly hull: HullBody, fittings: Fitting[] = [], breakable = false) {
+  constructor(
+    public rig: RigDef, readonly index: number, readonly team: number, readonly hull: HullBody, fittings: Fitting[] = [], breakable = false,
+  ) {
     this.parts = fittings.map((f) => ({
-      part: f.part, mount: f.mount, durability: breakable ? PART_RULES.durability : Infinity, intact: true,
-      cooldown: 0, biting: false, buffer: 0, active: -1, landed: false,
+      part: f.part, mount: f.mount, durability: breakable ? PARTS[f.part].durability ?? PART_RULES.durability : Infinity, intact: true,
+      cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, struck: [],
       turret: hull.heading, ammo: CANNON.magazine, reload: 0, aiming: false, charge: 0,
     }));
-    // Enemies work their gear through their own driver, so only players get buttons.
-    this.actions = breakable ? [] : actionsOf(rig, this.parts).map((a) => ({
+    this.actions = actionsOf(rig, this.parts).map((a) => ({
       kind: a.kind, part: this.parts.find((p) => p.mount === a.fitting?.mount) ?? null,
     }));
     this.hp = rig.hp;
@@ -109,7 +136,8 @@ export class Robot {
   readBody(): void {
     this.pos = this.hull.pos;
     this.heading = this.hull.heading;
-    this.vel = this.hull.vel;
+    const v = this.hull.vel;
+    this.vel = { x: v.x - this.carry.x, z: v.z - this.carry.z };
     this.omega = this.hull.omega;
   }
 }

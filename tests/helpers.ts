@@ -19,15 +19,15 @@ export function setup(rig: PlayerRigId, foeAt: [x: number, z: number, heading: n
   return { duel, puppet };
 }
 
-export function place(duel: Duel, index: 0 | 1, x: number, z: number, heading: number): void {
-  const r = duel.robots[index];
+export function place(duel: Duel, index: number, x: number, z: number, heading: number): void {
+  const r = duel.robots[index]!;
   r.hull.place(x, z, heading);
   r.readBody();
 }
 
 /** Give a robot a velocity as if it had already been travelling. */
-export function shove(duel: Duel, index: 0 | 1, vx: number, vz: number): void {
-  const r = duel.robots[index];
+export function shove(duel: Duel, index: number, vx: number, vz: number): void {
+  const r = duel.robots[index]!;
   r.hull.setVelocity(vx, vz, 0);
   r.readBody();
 }

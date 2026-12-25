@@ -94,7 +94,7 @@ describe('component damage', () => {
 
   it('no enemy shows more than two targets', () => {
     for (const id of Object.keys(ENEMY_LOADOUTS) as EnemyId[]) {
-      for (const parts of ENEMY_LOADOUTS[id]) expect(parts.length).toBeLessThanOrEqual(2);
+      for (const parts of ENEMY_LOADOUTS[id]) expect(parts.filter((f) => f.part !== 'drum').length).toBeLessThanOrEqual(2);
     }
   });
 });

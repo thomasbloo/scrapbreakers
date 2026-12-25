@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { ARENA, CONTACT, SIM, type RigDef } from '../config/tuning';
+import { BARREL, type ArenaDef } from '../config/arenas';
 import { PARTS, type Fitting, type Mount } from '../config/parts';
 import type { Vec2 } from './math';
 
@@ -65,15 +66,37 @@ export class HullBody {
 export class PhysicsWorld {
   private world: RAPIER.World;
   private walls: RAPIER.Collider[] = [];
+  /** The solid things standing inside the walls. */
+  private barrels: (RAPIER.Collider | null)[] = [];
 
-  constructor() {
+  constructor(arena: ArenaDef) {
     this.world = new RAPIER.World({ x: 0, y: 0, z: 0 });
     this.world.timestep = SIM.dt;
-    this.buildWalls();
+    this.buildWalls(arena.scale);
+    for (const b of arena.blocks) {
+      this.walls.push(this.world.createCollider(RAPIER.ColliderDesc.cuboid(b.hx, 2, b.hz)
+        .setTranslation(b.x, 0, b.z).setFriction(0).setRestitution(0.25)));
+    }
+    this.barrels = arena.barrels.map((b) => {
+      const c = this.world.createCollider(RAPIER.ColliderDesc.cylinder(2, BARREL.radius)
+        .setTranslation(b.x, 0, b.z).setFriction(0).setRestitution(0.1));
+      this.walls.push(c);
+      return c;
+    });
   }
 
-  private buildWalls(): void {
-    const { halfX, halfZ, chamfer, wallThickness: t } = ARENA;
+  /** A barrel that has gone off is no longer in the way. */
+  removeBarrel(index: number): void {
+    const c = this.barrels[index];
+    if (!c) return;
+    this.barrels[index] = null;
+    this.walls.splice(this.walls.indexOf(c), 1);
+    this.world.removeCollider(c, true);
+  }
+
+  private buildWalls(scale: number): void {
+    const t = ARENA.wallThickness;
+    const [halfX, halfZ, chamfer] = [ARENA.halfX * scale, ARENA.halfZ * scale, ARENA.chamfer * scale];
     const add = (x: number, z: number, hx: number, hz: number, h: number) => {
       const desc = RAPIER.ColliderDesc.cuboid(hx, 2, hz)
         .setTranslation(x, 0, z).setRotation(yaw(h)).setFriction(0).setRestitution(0.25);
@@ -121,9 +144,11 @@ export class PhysicsWorld {
   }
 
   /** Bolt a part's hit box onto a hull. */
-  addPart(hull: HullBody, rig: RigDef, f: Fitting): void {
-    if (f.mount === 'roof' || !PARTS[f.part].solid) return;
-    const { half, depth } = PARTS[f.part].size;
+  addPart(hull: HullBody, rig: RigDef, f: Fitting, solid = PARTS[f.part].solid): void {
+    if (f.mount === 'roof' || !solid) return;
+    const k = gearScale(rig);
+    const half = PARTS[f.part].size.half * k;
+    const depth = PARTS[f.part].size.depth * k;
     const o = mountOffset(rig, f.mount);
     const along = f.mount === 'left' || f.mount === 'right';
     const out = depth / 2;
@@ -155,6 +180,11 @@ export class PhysicsWorld {
     this.world.step();
   }
 
+  /** Take a wreck out of play without disturbing anything else. */
+  retire(hull: HullBody): void {
+    hull.body.setEnabled(false);
+  }
+
   hullContact(a: HullBody, b: HullBody): Contact | null {
     return closest(a.colliders, b.colliders, a, b);
   }
@@ -175,6 +205,9 @@ export class PhysicsWorld {
     this.world.free();
   }
 }
+
+/** Gear on a drone is built smaller. */
+export const gearScale = (rig: RigDef): number => (rig.half.x < 0.8 ? 0.7 : 1);
 
 /** Direction each mount faces, relative to the nose. */
 export const MOUNT_YAW: Record<Mount, number> = { front: 0, roof: 0, left: Math.PI / 2, right: -Math.PI / 2, rear: Math.PI };

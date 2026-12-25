@@ -1,0 +1,369 @@
+import { MODS, MOD_IDS, MOD_RULES, type ModId } from '../config/mods';
+import { PARTS, PART_IDS, PREFERENCE, STOCK, fitRig, type Mount, type PartId } from '../config/parts';
+import { RUN } from '../config/run';
+import { RIGS, type PlayerRigId, type RigDef } from '../config/tuning';
+import { encountersFor, stream, type Encounter } from './encounters';
+import { place, store, type Loadout, type Plan } from './garage';
+
+export type { Loadout } from './garage';
+
+export type Offer =
+  | { kind: 'part'; part: PartId }
+  | { kind: 'scrap'; amount: number }
+  | { kind: 'repair'; hp: number };
+
+export type Choice =
+  | { kind: 'part'; part: PartId; mount: Mount | 'store' }
+  | { kind: 'scrap' }
+  | { kind: 'repair' };
+
+/**
+ * route: pick the next fight. fight: in it, or interrupted. salvage: take from the
+ * wreck. crown: the boss is down, stop or go on. mods: pick a modifier. shop: service stop.
+ */
+export type Phase = 'route' | 'fight' | 'salvage' | 'crown' | 'mods' | 'shop' | 'banked' | 'lost';
+
+export interface Shop { parts: (PartId | null)[]; mod: ModId | null; rerolls: number }
+
+export interface FightReport {
+  won: boolean;
+  hp: number;
+  time: number;
+  /** Enemy equipment as it stood at the instant of the knockout. */
+  parts: { part: PartId; intact: boolean }[];
+}
+
+/** Everything about a run, as plain data: this is exactly what gets saved. */
+export interface RunState {
+  readonly version: 1;
+  readonly seed: number;
+  readonly rig: PlayerRigId;
+  /** The fight being chosen, fought or just finished, counted from 1. */
+  readonly fight: number;
+  readonly phase: Phase;
+  readonly loadout: Loadout;
+  readonly mods: readonly ModId[];
+  readonly wins: number;
+  readonly elites: number;
+  /** Seconds spent fighting. */
+  readonly time: number;
+  readonly options: readonly Encounter[];
+  readonly picked: number;
+  readonly broken: readonly PartId[];
+  readonly offers: readonly Offer[];
+  readonly choice: Choice | null;
+  readonly modOffers: readonly ModId[];
+  readonly shop: Shop | null;
+}
+
+const refuse = (reason: string): Plan => ({ ok: false, reason, remove: null });
+
+/**
+ * A run from first fight to last. Pure bookkeeping with no DOM, physics or clock.
+ * Each change replaces the state whole, so saving and undoing are the same easy step.
+ */
+export class Run {
+  private s: RunState;
+  /** States since the last fight, newest last. Undo walks back through them. */
+  private history: RunState[] = [];
+  /** Called after every change, for saving. */
+  onChange: (s: RunState) => void = () => {};
+
+  constructor(from: RunState) {
+    this.s = from;
+  }
+
+  static start(rig: PlayerRigId, seed: number): Run {
+    return new Run({
+      version: 1, seed: seed >>> 0, rig, fight: 1, phase: 'fight', options: encountersFor(seed >>> 0, 1), picked: 0,
+      loadout: { hp: RIGS[rig].hp, fittings: STOCK[rig], spares: [], scrap: RUN.startScrap },
+      mods: [], wins: 0, elites: 0, time: 0, broken: [], offers: [], choice: null, modOffers: [], shop: null,
+    });
+  }
+
+  get state(): RunState { return this.s; }
+  get rig(): PlayerRigId { return this.s.rig; }
+  get phase(): Phase { return this.s.phase; }
+  get loadout(): Loadout { return this.s.loadout; }
+  get encounter(): Encounter { return this.s.options[this.s.picked]!; }
+  get maxHp(): number { return RIGS[this.s.rig].hp; }
+  get fitted(): RigDef { return fitRig(this.s.rig, this.s.loadout.fittings); }
+  get over(): boolean { return this.s.phase === 'banked' || this.s.phase === 'lost'; }
+  get canUndo(): boolean { return this.history.length > 0; }
+  /** Parts can be moved around whenever the rig is standing still. */
+  get canEdit(): boolean { return ['route', 'salvage', 'mods', 'shop'].includes(this.s.phase); }
+
+  /** `past` says what undo does with this step: remember it, or make everything before it final. */
+  private set(next: Partial<RunState>, past: 'remember' | 'final'): true {
+    if (past === 'remember') this.history.push(this.s);
+    else this.history = [];
+    this.s = { ...this.s, ...next };
+    this.onChange(this.s);
+    return true;
+  }
+
+  // Route
+
+  pick(index: number): boolean {
+    if (this.s.phase !== 'route' || !this.s.options[index]) return false;
+    if (index === this.s.picked) return true;
+    this.s = { ...this.s, picked: index };
+    this.onChange(this.s);
+    return true;
+  }
+
+  /** Commit to the chosen fight. From here until it ends, a reload comes back to this exact moment. */
+  enter(): boolean {
+    return this.s.phase === 'route' && this.set({ phase: 'fight' }, 'final');
+  }
+
+  // Fight
+
+  /** Settle a fight. A second report for the same fight is ignored, so nothing pays twice. */
+  finishFight(report: FightReport): boolean {
+    const s = this.s;
+    if (s.phase !== 'fight') return false;
+    const time = s.time + report.time;
+    if (!report.won) return this.set({ phase: 'lost', time, loadout: { ...s.loadout, hp: Math.max(0, report.hp) } }, 'final');
+    const { tier } = this.encounter;
+    const loadout: Loadout = {
+      ...s.loadout, scrap: s.loadout.scrap + RUN.payout[tier], hp: Math.min(this.maxHp, report.hp + this.maxHp * RUN.healOnWin),
+    };
+    const intact = report.parts.filter((p) => p.intact).map((p) => p.part);
+    return this.set({
+      phase: s.fight === RUN.boss ? 'crown' : 'salvage', time, loadout, wins: s.wins + 1, elites: s.elites + (tier === 'standard' ? 0 : 1),
+      broken: report.parts.filter((p) => !p.intact).map((p) => p.part), offers: this.salvageOffers(loadout, intact), choice: null,
+    }, 'final');
+  }
+
+  private salvageOffers(loadout: Loadout, intact: PartId[]): Offer[] {
+    const offers: Offer[] = intact.map((part) => ({ kind: 'part', part }));
+    // Nothing to take away: a basic repair stands in, so breaking everything is never a dead end.
+    if (!intact.some((part) => this.placesFor(loadout, part).some((x) => x.plan.ok))) {
+      offers.push({ kind: 'repair', hp: Math.round(this.maxHp * RUN.basicRepair) });
+    }
+    offers.push({ kind: 'scrap', amount: RUN.strip });
+    return offers;
+  }
+
+  // The boss is down
+
+  /** Stop here and keep the result. */
+  bank(): boolean {
+    return this.s.phase === 'crown' && this.set({ phase: 'banked' }, 'final');
+  }
+
+  keepFighting(): boolean {
+    return this.s.phase === 'crown' && this.set({ phase: 'salvage' }, 'final');
+  }
+
+  // Salvage
+
+  private placesFor(l: Loadout, part: PartId): { mount: Mount | 'store'; plan: Plan }[] {
+    return [
+      ...PARTS[part].mounts.map((mount) => ({ mount, plan: place(this.s.rig, l, part, mount) })),
+      { mount: 'store' as const, plan: store(l, part) },
+    ];
+  }
+
+  /** Everywhere a part could go right now, storage last, with the reason when it cannot. */
+  spots(part: PartId): { mount: Mount | 'store'; plan: Plan }[] {
+    return this.placesFor(this.s.loadout, part);
+  }
+
+  /** A free place that pushes nothing off, else a swap, else storage, else wherever says why not. */
+  bestSpot(part: PartId): Mount | 'store' {
+    const all = this.spots(part);
+    return (all.find((x) => x.mount !== 'store' && x.plan.ok && !x.plan.displaced)
+      ?? all.find((x) => x.mount === 'store' && x.plan.ok) ?? all.find((x) => x.plan.ok) ?? all[0]!).mount;
+  }
+
+  /** The one-tap suggestion. Never pushes anything off the rig. */
+  recommend(): Choice {
+    const { offers, loadout } = this.s;
+    const wanted = PREFERENCE[this.s.rig].filter((part) => offers.some((o) => o.kind === 'part' && o.part === part));
+    for (const part of wanted) {
+      const spot = this.spots(part).find((x) => x.mount !== 'store' && x.plan.ok && !x.plan.displaced);
+      if (spot) return { kind: 'part', part, mount: spot.mount };
+    }
+    if (offers.some((o) => o.kind === 'repair') && loadout.hp < this.maxHp) return { kind: 'repair' };
+    const owned = [...loadout.spares, ...loadout.fittings.map((f) => f.part)];
+    const fresh = wanted.find((part) => !owned.includes(part));
+    if (fresh && store(loadout, fresh).ok) return { kind: 'part', part: fresh, mount: 'store' };
+    return { kind: 'scrap' };
+  }
+
+  /** What a reward would do to the loadout, or why it cannot be taken. */
+  plan(choice: Choice): Plan {
+    if (this.s.phase !== 'salvage') return refuse('Not now.');
+    const l = this.s.loadout;
+    if (choice.kind === 'scrap') return { ok: true, displaced: null, loadout: { ...l, scrap: l.scrap + RUN.strip } };
+    const offer = this.s.offers.find((o) => o.kind === choice.kind && (o.kind !== 'part' || (choice.kind === 'part' && o.part === choice.part)));
+    if (!offer) return refuse('Not on offer.');
+    if (offer.kind === 'repair') return { ok: true, displaced: null, loadout: { ...l, hp: Math.min(this.maxHp, l.hp + offer.hp) } };
+    if (choice.kind !== 'part') return refuse('Not on offer.');
+    return this.put(l, choice.part, choice.mount);
+  }
+
+  private put(l: Loadout, part: PartId, mount: Mount | 'store'): Plan {
+    return mount === 'store' ? store(l, part) : place(this.s.rig, l, part, mount);
+  }
+
+  /** Commit one reward. Choosing again without undoing is refused. */
+  choose(choice: Choice): boolean {
+    if (this.s.choice) return false;
+    const plan = this.plan(choice);
+    return plan.ok && this.set({ loadout: plan.loadout, choice }, 'remember');
+  }
+
+  /** Take a reward and drive on, as one step for undo. */
+  claim(choice: Choice): boolean {
+    const before = this.s;
+    const steps = this.history.length;
+    if (!this.choose(choice)) return false;
+    this.proceed();
+    this.history.length = steps;
+    this.history.push(before);
+    return true;
+  }
+
+  // Garage
+
+  /** Commit a change made in the garage. */
+  edit(plan: Plan): boolean {
+    return this.canEdit && plan.ok && this.set({ loadout: plan.loadout }, 'remember');
+  }
+
+  /** Take back the latest step since the last fight, whichever screen it was made on. */
+  undo(): boolean {
+    const last = this.history.pop();
+    if (!last) return false;
+    this.s = last;
+    this.onChange(this.s);
+    return true;
+  }
+
+  // Between fights
+
+  /** On to whatever comes after this screen. */
+  proceed(): boolean {
+    const s = this.s;
+    if (s.phase === 'salvage') {
+      if (!s.choice) return false;
+      const elite = this.encounter.tier !== 'standard';
+      if (elite) {
+        const modOffers = this.dealMods();
+        if (modOffers.length) return this.set({ phase: 'mods', modOffers }, 'remember');
+        return this.toShop({ loadout: { ...s.loadout, scrap: s.loadout.scrap + RUN.noModScrap } });
+      }
+      return this.toShop({});
+    }
+    if (s.phase === 'shop') return this.toRoute({ shop: null });
+    return false;
+  }
+
+  private toShop(change: Partial<RunState>): boolean {
+    const { fight } = this.s;
+    const due = RUN.shops.includes(fight) || (fight > RUN.boss && fight % RUN.shopEvery === 0);
+    if (!due) return this.toRoute(change);
+    const next = { ...this.s, ...change };
+    return this.set({ ...change, phase: 'shop', shop: this.stock(next, 0) }, 'remember');
+  }
+
+  private toRoute(change: Partial<RunState>): boolean {
+    const fight = this.s.fight + 1;
+    return this.set({
+      ...change, phase: 'route', fight, options: encountersFor(this.s.seed, fight), picked: 0, choice: null, offers: [], broken: [], modOffers: [],
+    }, 'remember');
+  }
+
+  // Modifiers
+
+  private usable(mod: ModId, l: Loadout): boolean {
+    const { needs } = MODS[mod];
+    return !needs || l.fittings.some((f) => f.part === needs) || l.spares.includes(needs);
+  }
+
+  /** Up to three the player does not have, with at least one that works right away if there is any. */
+  private dealMods(): ModId[] {
+    const rng = stream(this.s.seed, this.s.fight, 2);
+    const left = MOD_IDS.filter((m) => !this.s.mods.includes(m)).map((m) => ({ m, k: rng() })).sort((a, b) => a.k - b.k).map((x) => x.m);
+    const first = left.find((m) => this.usable(m, this.s.loadout));
+    return first ? [first, ...left.filter((m) => m !== first)].slice(0, RUN.modChoices) : left.slice(0, RUN.modChoices);
+  }
+
+  /** Whether a modifier has the part it needs. */
+  ready(mod: ModId): boolean { return this.usable(mod, this.s.loadout); }
+
+  takeMod(mod: ModId): boolean {
+    if (this.s.phase !== 'mods' || !this.s.modOffers.includes(mod)) return false;
+    return this.toShop({ mods: [...this.s.mods, mod], modOffers: [] });
+  }
+
+  // Shop
+
+  private stock(s: RunState, rerolls: number): Shop {
+    const rng = stream(s.seed, s.fight, 10 + rerolls);
+    const owned = [...s.loadout.spares, ...s.loadout.fittings.map((f) => f.part)];
+    // Things you lack come up first, but a second gun is a fair buy too.
+    const parts = PART_IDS.map((p) => ({ p, k: rng() + (owned.includes(p) ? 0.6 : 0) })).sort((a, b) => a.k - b.k).slice(0, RUN.shopParts).map((x) => x.p);
+    const mods = MOD_IDS.filter((m) => !s.mods.includes(m));
+    return { parts, mod: mods.length ? mods[Math.floor(rng() * mods.length)]! : null, rerolls };
+  }
+
+  private short(price: number): Plan | null {
+    const { scrap } = this.s.loadout;
+    return scrap < price ? refuse(`Costs ${price} scrap. You have ${scrap}.`) : null;
+  }
+
+  /** What buying a part on the shelf would do. */
+  planBuy(index: number, mount: Mount | 'store'): Plan {
+    const part = this.s.shop?.parts[index];
+    if (this.s.phase !== 'shop' || !part) return refuse('Sold.');
+    const { price } = PARTS[part];
+    const l = this.s.loadout;
+    return this.short(price) ?? this.put({ ...l, scrap: l.scrap - price }, part, mount);
+  }
+
+  buyPart(index: number, mount: Mount | 'store'): boolean {
+    const plan = this.planBuy(index, mount);
+    const shop = this.s.shop!;
+    return plan.ok && this.set({ loadout: plan.loadout, shop: { ...shop, parts: shop.parts.map((p, i) => (i === index ? null : p)) } }, 'remember');
+  }
+
+  planMod(): Plan {
+    const l = this.s.loadout;
+    if (this.s.phase !== 'shop' || !this.s.shop?.mod) return refuse('Sold.');
+    return this.short(MOD_RULES.price) ?? { ok: true, displaced: null, loadout: { ...l, scrap: l.scrap - MOD_RULES.price } };
+  }
+
+  buyMod(): boolean {
+    const plan = this.planMod();
+    const shop = this.s.shop!;
+    return plan.ok && this.set({ loadout: plan.loadout, mods: [...this.s.mods, shop.mod!], shop: { ...shop, mod: null } }, 'remember');
+  }
+
+  planRepair(): Plan {
+    const l = this.s.loadout;
+    if (this.s.phase !== 'shop') return refuse('Not now.');
+    if (l.hp >= this.maxHp - 0.5) return refuse('Hull is already whole.');
+    return this.short(RUN.repairPrice) ?? {
+      ok: true, displaced: null, loadout: { ...l, scrap: l.scrap - RUN.repairPrice, hp: Math.min(this.maxHp, l.hp + this.maxHp * RUN.shopRepair) },
+    };
+  }
+
+  repair(): boolean {
+    const plan = this.planRepair();
+    return plan.ok && this.set({ loadout: plan.loadout }, 'remember');
+  }
+
+  get rerollPrice(): number { return RUN.reroll[Math.min(this.s.shop?.rerolls ?? 0, RUN.reroll.length - 1)]!; }
+
+  /** New stock. Having seen it, there is no going back. */
+  reroll(): boolean {
+    const l = this.s.loadout;
+    if (this.s.phase !== 'shop' || l.scrap < this.rerollPrice) return false;
+    const loadout = { ...l, scrap: l.scrap - this.rerollPrice };
+    return this.set({ loadout, shop: this.stock({ ...this.s, loadout }, this.s.shop!.rerolls + 1) }, 'final');
+  }
+}
