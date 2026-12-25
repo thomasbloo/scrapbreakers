@@ -1,10 +1,10 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ENEMY_PARTS, PARTS, PART_RULES, SAW, fitRig, freeMounts, powerUsed, type EnemyId } from '../src/config/parts';
-import { BLADE, CANNON, PLAYER_RIGS, RIGS } from '../src/config/tuning';
+import { ENEMY_LOADOUTS, PART_RULES, SAW, STOCK, fitRig, type EnemyId, type Fitting } from '../src/config/parts';
+import { BLADE, CANNON, COIL, MINE, PLAYER_RIGS, RIGS, SHOVE } from '../src/config/tuning';
 import { idleCommand } from '../src/sim/drive';
 import { Duel } from '../src/sim/duel';
 import { initPhysics } from '../src/sim/physics';
-import { hits, place, run, setup } from './helpers';
+import { hits, place, run, setup, shove } from './helpers';
 
 const EAST = Math.PI / 2;
 const WEST = -Math.PI / 2;
@@ -93,7 +93,9 @@ describe('component damage', () => {
   });
 
   it('no enemy shows more than two targets', () => {
-    for (const id of Object.keys(ENEMY_PARTS) as EnemyId[]) expect(ENEMY_PARTS[id].length).toBeLessThanOrEqual(2);
+    for (const id of Object.keys(ENEMY_LOADOUTS) as EnemyId[]) {
+      for (const parts of ENEMY_LOADOUTS[id]) expect(parts.length).toBeLessThanOrEqual(2);
+    }
   });
 });
 
@@ -135,7 +137,7 @@ describe('fitted equipment', () => {
     place(duel, 0, -1, 0, EAST);
     expect(hits(run(duel, 0.5, { boost: true }), { target: 1 })[0]!.weapon).toBe('spikes');
     const far = (fit: boolean) => {
-      const d = setup('gunner', [12, 9, 0], fit ? { playerFittings: [{ part: 'afterburner', mount: 'rear' }] } : {}).duel;
+      const d = setup('gunner', [12, 9, 0], fit ? { playerFittings: [...STOCK.gunner, { part: 'afterburner', mount: 'rear' }] } : {}).duel;
       place(d, 0, -10, 0, EAST);
       run(d, 1.4, (i) => ({ boost: i === 0 })); // long enough to coast to rest
       return d.player.pos.x;
@@ -144,21 +146,16 @@ describe('fitted equipment', () => {
   });
 
   it('weight slows a rig by the brief\'s formula, within limits', () => {
-    const base = RIGS.gladiator;
-    const fitted = fitRig(base, [{ part: 'saw', mount: 'left' }]);
+    for (const id of PLAYER_RIGS) expect(fitRig(id, STOCK[id])).toEqual(RIGS[id]);
+    const fitted = fitRig('gladiator', [...STOCK.gladiator, { part: 'saw', mount: 'left' }]);
     expect(fitted.mass).toBe(12);
     expect(fitted.maxSpeed).toBeCloseTo(10 * Math.sqrt(10 / 12));
     expect(fitted.turnDeg).toBeCloseTo(260 * Math.sqrt(10 / 12));
-    expect(fitRig(base, [])).toBe(base);
-    const heavy = fitRig(base, (['front', 'left', 'right', 'rear'] as const).map((mount) => ({ part: 'plate' as const, mount })));
+    // Stripped bare it gets quicker, up to the cap.
+    expect(fitRig('gladiator', []).mass).toBe(7);
+    expect(fitRig('gladiator', []).maxSpeed).toBeCloseTo(11.5);
+    const heavy = fitRig('gladiator', (['front', 'left', 'right', 'rear'] as const).map((mount) => ({ part: 'plate' as const, mount })));
     expect(heavy.maxSpeed).toBeCloseTo(7.5);
-  });
-
-  it('mounts hold one item and stock gear counts', () => {
-    expect(freeMounts('juggernaut', [], 'spikes')).toEqual([]);
-    expect(freeMounts('gladiator', [{ part: 'saw', mount: 'left' }], 'saw')).toEqual(['right']);
-    for (const rig of PLAYER_RIGS) expect(powerUsed(rig, [])).toBeLessThanOrEqual(PART_RULES.powerCapacity);
-    expect(PARTS.saw.mounts).toEqual(['left', 'right']);
   });
 
   it('enters a fight with carried damage, full ammunition and ready abilities', () => {
@@ -166,6 +163,133 @@ describe('fitted equipment', () => {
     expect(d.player.hp).toBe(31.5);
     expect(d.player.ammo).toBe(CANNON.magazine);
     expect(d.player.boostCooldown).toBe(0);
+  });
+});
+
+describe('garage parts in a fight', () => {
+  const fit = (...parts: Fitting[]) => ({ playerFittings: parts });
+
+  it.each([['left', 2.7], ['right', -2.7]] as const)('a swing arm on the %s reaches that side and not the other', (mount, x) => {
+    const near = setup('gladiator', [x, 0, 0], fit({ part: 'swing', mount })).duel;
+    place(near, 0, 0, 0, 0);
+    const [h] = hits(run(near, 0.5, { attack: true }), { weapon: 'blade' });
+    expect(h!.damage).toBe(BLADE.damage);
+    const far = setup('gladiator', [-x, 0, 0], fit({ part: 'swing', mount })).duel;
+    place(far, 0, 0, 0, 0);
+    expect(hits(run(far, 0.5, { attack: true }))).toHaveLength(0);
+  });
+
+  it('left and right arms mirror each other', () => {
+    for (const t of [0.12, 0.2, 0.3]) expect(Duel.swingAngle('left', t)).toBeCloseTo(-Duel.swingAngle('right', t));
+  });
+
+  it('two weapons answer to their own buttons and cooldowns', () => {
+    const { duel } = setup('gladiator', [2.8, 0, 0], fit({ part: 'swing', mount: 'front' }, { part: 'cannon', mount: 'roof' }));
+    place(duel, 0, 0, 0, EAST);
+    const quiet = { attack: false, hold: false, aim: null, fire: false };
+    const gun = run(duel, 0.2, { second: { ...quiet, aim: EAST, fire: true } });
+    expect(gun.some((e) => e.type === 'shot')).toBe(true);
+    expect(gun.some((e) => e.type === 'slash')).toBe(false);
+    expect(run(duel, 0.1, { attack: true }).some((e) => e.type === 'slash')).toBe(true);
+  });
+
+  it('the Juggernaut brake takes the first button and its weapon the second', () => {
+    const { duel } = setup('juggernaut', [7, 0, 0], fit({ part: 'spikes', mount: 'front' }, { part: 'magnet', mount: 'roof' }));
+    expect(duel.player.actions.map((a) => a.kind)).toEqual(['handbrake', 'magnet']);
+  });
+
+  it('a side cannon only covers its own side', () => {
+    const { duel } = setup('gunner', [6, 0, 0], fit({ part: 'cannon', mount: 'left' }));
+    place(duel, 0, 0, 0, 0); // facing +z, so the enemy at +x is on the left
+    expect(hits(run(duel, 0.6, (i) => ({ attack: i === 0 })), { weapon: 'cannon' })).toHaveLength(1);
+    place(duel, 0, 0, 0, Math.PI);
+    const e = run(duel, 0.3, (i) => ({ attack: i === 0 }));
+    expect(e).toContainEqual({ type: 'denied', robot: 0, reason: 'arc' });
+    // Aiming by hand stops at the edge of the arc.
+    run(duel, 0.1, { aim: EAST });
+    const off = Math.abs(Math.atan2(Math.sin(duel.player.find('cannon')!.turret - WEST), Math.cos(duel.player.find('cannon')!.turret - WEST)));
+    expect(off).toBeLessThanOrEqual((CANNON.sideArcDeg / 2) * (Math.PI / 180) + 1e-6);
+  });
+
+  it('the piston launches what is in front, once per press, and can turn a charge', () => {
+    const { duel } = setup('gladiator', [2.9, 0, WEST], fit({ part: 'piston', mount: 'front' }));
+    place(duel, 0, 0, 0, EAST);
+    const e = run(duel, 0.5, { attack: true });
+    expect(hits(e, { weapon: 'piston' })).toHaveLength(1);
+    expect(duel.foe.pos.x).toBeGreaterThan(5);
+    const s = setup('gladiator', [4, 0, WEST], fit({ part: 'piston', mount: 'front' })).duel;
+    place(s, 0, 0, 0, EAST);
+    shove(s, 1, -9, 0);
+    run(s, 0.4, (i) => ({ attack: i === 2 }));
+    expect(s.foe.vel.x).toBeGreaterThan(4);
+  });
+
+  it('the piston misses to the side and waits out its cooldown', () => {
+    const { duel } = setup('gladiator', [0, 2.6, 0], fit({ part: 'piston', mount: 'front' }));
+    place(duel, 0, 0, 0, EAST);
+    const e = run(duel, SHOVE.cooldown - 0.1, { attack: true });
+    expect(e.filter((x) => x.type === 'shove')).toEqual([{ type: 'shove', robot: 0, landed: false }]);
+  });
+
+  it('a launched robot takes wall damage', () => {
+    const { duel } = setup('gladiator', [12.4, 0, WEST], fit({ part: 'piston', mount: 'front' }));
+    place(duel, 0, 9.6, 0, EAST);
+    expect(hits(run(duel, 1, { attack: true }), { weapon: 'wall', target: 1 })).toHaveLength(1);
+  });
+
+  it('the magnet pulls for 0.6 s inside its range and refuses beyond it', () => {
+    const { duel } = setup('gladiator', [6.5, 0, 0], fit({ part: 'magnet', mount: 'roof' }));
+    place(duel, 0, 0, 0, EAST);
+    run(duel, 0.7, (i) => ({ attack: i === 0 }));
+    expect(duel.foe.pos.x).toBeLessThan(4.6);
+    const far = setup('gladiator', [6, 0, 0], fit({ part: 'magnet', mount: 'roof' })).duel;
+    place(far, 0, -6, 0, EAST);
+    expect(run(far, 0.1, { attack: true })).toContainEqual({ type: 'denied', robot: 0, reason: 'range' });
+    expect(far.player.find('magnet')!.cooldown).toBe(0);
+  });
+
+  it('a boost leaves one mine, which arms after 0.5 s and only hurts the enemy', () => {
+    const { duel } = setup('gladiator', [12, 8, 0], fit({ part: 'mines', mount: 'rear' }));
+    place(duel, 0, 0, 0, EAST);
+    const e = run(duel, 0.45, (i) => ({ boost: i === 0 }));
+    expect(e.filter((x) => x.type === 'mine')).toHaveLength(1);
+    const at = duel.mines[0]!.pos;
+    place(duel, 0, at.x, at.z, EAST);
+    expect(hits(run(duel, 1))).toHaveLength(0);
+    place(duel, 0, -10, -8, EAST);
+    place(duel, 1, at.x + 1, at.z, EAST);
+    const [h] = hits(run(duel, 0.2));
+    expect(h).toMatchObject({ weapon: 'mine', damage: MINE.damage, target: 1, source: 0 });
+    expect(duel.mines).toHaveLength(0);
+  });
+
+  it('a fresh mine is harmless, and old ones make way after three', () => {
+    const { duel } = setup('gladiator', [12, 8, 0], fit({ part: 'mines', mount: 'rear' }));
+    duel.mines.push({ id: 99, owner: 0, pos: { x: 12, z: 8 }, age: 0 });
+    expect(hits(run(duel, MINE.arm - 0.05))).toHaveLength(0);
+    expect(hits(run(duel, 0.1))).toHaveLength(1);
+    place(duel, 0, -10, 0, EAST);
+    for (let i = 0; i < 5; i++) {
+      run(duel, 2.5, (s) => ({ boost: s === 0 }));
+      expect(duel.mines.length).toBeLessThanOrEqual(MINE.max);
+    }
+  });
+
+  it('every fourth touch adds one arc, and the arc never feeds itself', () => {
+    const { duel } = setup('gladiator', [2.45, 0, 0], fit({ part: 'saw', mount: 'left' }, { part: 'coil', mount: 'roof' }));
+    place(duel, 0, 0, 0, 0);
+    const all = hits(run(duel, 1.9), { target: 1 });
+    const touches = all.filter((h) => h.weapon !== 'arc').length;
+    const arcs = all.filter((h) => h.weapon === 'arc');
+    expect(touches).toBeGreaterThanOrEqual(8);
+    expect(arcs).toHaveLength(Math.floor(touches / COIL.every));
+    expect(arcs[0]!.damage).toBe(COIL.damage);
+  });
+
+  it('a stripped chassis can still fight a round', () => {
+    const d = new Duel('gunner', { seed: 4, countdown: 0, playerFittings: [] });
+    run(d, 92, { attack: true, fire: true, aim: 0, second: { attack: true, hold: true, aim: 1, fire: true } });
+    expect(d.phase).toBe('over');
   });
 });
 

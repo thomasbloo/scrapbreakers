@@ -1,14 +1,15 @@
 import * as THREE from 'three';
-import { ENEMY_PARTS, PART_RULES, type EnemyId, type Fitting } from '../config/parts';
-import { ARENA, BLADE, CANNON, MATCH, type PlayerRigId } from '../config/tuning';
+import { ENEMY_LOADOUTS, PART_RULES, STOCK, type EnemyId, type Fitting, type Mount } from '../config/parts';
+import { ARENA, BLADE, CANNON, MAGNET, MATCH, MINE, SHOVE, type PlayerRigId } from '../config/tuning';
 import { CAMERA_PITCH } from '../input/commander';
 import { Duel, type SimEvent } from '../sim/duel';
 import { DEG, clamp, forward, headingOf, lerp, lerpAngle, wrapAngle, type Vec2 } from '../sim/math';
-import type { Robot } from '../sim/robot';
+import { MOUNT_YAW } from '../sim/physics';
+import type { Robot, RobotPart } from '../sim/robot';
 import { insideMargin } from '../sim/rules';
 import { buildArena, type Arena } from './arena';
 import { Effects } from './effects';
-import { PAINT, buildRobot, type RobotModel } from './models';
+import { ARM, PAINT, buildRobot, type PartModel, type RobotModel } from './models';
 import { blobTexture, buildAimLine, buildChevrons, buildHurtFan, buildSawFan, buildSlashFan } from './overlays';
 
 const FOV = 38;
@@ -23,8 +24,8 @@ interface Actor {
   flash: number;
   kick: Vec2;
   spin: number;
-  bladeAngle: number;
-  bladeReach: number;
+  /** Eased pose of each arm, by part index. */
+  arms: { angle: number; reach: number }[];
   recoil: number;
   smoke: number;
 }
@@ -42,11 +43,12 @@ export class View {
   private arena: Arena;
   private actors: Actor[] = [];
   private showcase: RobotModel | null = null;
-  private highlight: Fitting | null = null;
+  private highlight: Mount | null = null;
   private showcaseShadow: THREE.Mesh;
   private chevrons = buildChevrons();
-  private aimLine = buildAimLine();
-  private slash = buildSlashFan();
+  /** Two of each, one per action button. */
+  private aimLines = [buildAimLine(), buildAimLine()];
+  private slashes = [buildSlashFan(), buildSlashFan()];
   private hurt = buildHurtFan();
   private sawFan = buildSawFan();
   private hurtLife = 0;
@@ -82,7 +84,7 @@ export class View {
 
     this.arena = buildArena();
     this.scene.add(this.arena.group, this.effects.group,
-      this.chevrons.mesh, this.aimLine.mesh, this.slash.mesh, this.hurt.mesh, this.sawFan.mesh);
+      this.chevrons.mesh, this.hurt.mesh, this.sawFan.mesh, ...[...this.aimLines, ...this.slashes].map((o) => o.mesh));
     this.showcaseShadow = this.makeBlob(3.4, 3.8);
     this.scene.add(this.showcaseShadow);
     this.setLowQuality(false);
@@ -138,18 +140,23 @@ export class View {
    * Menu and workshop: one rig on the floor. With a highlighted mount the rig
    * turns to present it, otherwise it revolves slowly.
    */
-  showRig(id: PlayerRigId, fittings: Fitting[] = [], highlight: Fitting | null = null): void {
+  showRig(id: PlayerRigId, fittings: Fitting[] = STOCK[id], highlight: Mount | null = null): void {
     const yaw = this.showcase ? this.showcase.root.rotation.y : 0.55;
     this.highlight = highlight;
     this.dropActors();
     this.dropShowcase();
     this.effects.clear();
-    this.showcase = buildRobot(id, fittings);
+    this.showcase = buildRobot(id, fittings, STOCK[id].map((f) => f.part));
     this.showcase.root.rotation.y = yaw;
     this.scene.add(this.showcase.root);
     this.showcaseShadow.visible = true;
     this.arena.setZone(1, false, 0);
-    this.chevrons.mesh.visible = this.aimLine.mesh.visible = this.slash.mesh.visible = this.hurt.mesh.visible = this.sawFan.mesh.visible = false;
+    for (const o of [this.chevrons, this.hurt, this.sawFan, ...this.aimLines, ...this.slashes]) o.mesh.visible = false;
+    for (const p of this.showcase.parts) {
+      if (p.fitting.part !== 'swing' || !p.mover) continue;
+      const angle = p.fitting.mount === 'front' ? -0.5 : armRest(p.fitting.mount);
+      poseArm(p, angle, p.fitting.mount === 'front' ? 1 : 0.62);
+    }
   }
 
   startDuel(duel: Duel): void {
@@ -164,14 +171,14 @@ export class View {
     this.distance = INTRO_DISTANCE;
     this.actors = duel.robots.map((r) => {
       // The single duel has no breakable parts, but its enemy should look the same.
-      const gear = r.index === 1 && !r.parts.length ? ENEMY_PARTS[r.rig.id as EnemyId] : r.parts;
-      const model = buildRobot(r.rig.id, gear);
+      const gear = r.index === 1 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.parts;
+      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : []);
       const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
       const marker = r.index === 1 ? enemyMarker() : playerMarker();
       this.scene.add(model.root, shadow, marker);
       return {
         model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, spin: 0,
-        bladeAngle: -2.5, bladeReach: 0.62, recoil: 0, smoke: 0,
+        arms: gear.map((f) => ({ angle: armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
       };
     });
   }
@@ -225,6 +232,27 @@ export class View {
           bump(0.35);
           break;
         }
+        case 'shove': {
+          const r = duel.robots[e.robot];
+          const f = forward(r.heading);
+          const tip = { x: r.pos.x + f.x * 1.9, z: r.pos.z + f.z * 1.9 };
+          fx.dust(tip, f, e.landed ? 9 : 4);
+          if (e.landed) fx.ring(tip, 2.8, 0.26, 0xffffff);
+          if (e.landed) bump(0.4);
+          break;
+        }
+        case 'pull':
+          fx.ring(duel.robots[e.robot].pos, MAGNET.range, 0.45, 0x5fb4ff);
+          break;
+        case 'blast':
+          fx.ring(e.at, 3.2, 0.32, 0xffa040);
+          fx.flash(e.at, 3, 0.4);
+          fx.scrap(e.at, [PAINT.soot, PAINT.steel], 4);
+          bump(0.4);
+          break;
+        case 'arc':
+          fx.bolt(e.from, e.to);
+          break;
         case 'thud':
           fx.dust(e.point, e.normal, 6);
           if (e.speed > 6) fx.spark(e.point, e.normal, 6, 7, 0.4);
@@ -274,17 +302,16 @@ export class View {
       const root = this.showcase.root;
       if (h) {
         // Bring the mount round to face the camera, a little off square.
-        const face = { front: 0.6, left: -Math.PI / 2 + 0.5, right: Math.PI / 2 - 0.5, rear: Math.PI - 0.6 }[h.mount];
+        const face = { front: 0.6, roof: 0.6, left: -Math.PI / 2 + 0.5, right: Math.PI / 2 - 0.5, rear: Math.PI - 0.6 }[h];
         root.rotation.y += wrapAngle(face - root.rotation.y) * (1 - Math.exp(-6 * dt));
       } else if (!this.reducedMotion) root.rotation.y += dt * 0.35;
       for (const p of this.showcase.parts) {
-        const lit = h?.mount === p.fitting.mount;
+        const lit = h === p.fitting.mount;
         p.material.emissive.setHex(0x7ff0e0);
         p.material.emissiveIntensity = lit ? 0.12 + (this.reducedMotion ? 0.1 : 0.1 * Math.sin(this.clock * 5)) : 0;
         p.frame.visible = lit;
         if (p.spinner) p.spinner.rotation.y += dt * (lit ? 9 : 1.5);
       }
-      if (this.showcase.blade) this.showcase.blade.rotation.y = -0.5;
     }
     this.showcaseShadow.rotation.y = this.showcase?.root.rotation.y ?? 0;
     this.effects.update(dt);
@@ -313,6 +340,7 @@ export class View {
     this.effects.setShots(duel.projectiles.map((p) => ({
       x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z), size: p.aimed ? 1 : 0.6,
     })));
+    this.effects.setMines(duel.mines.map((m) => ({ x: m.pos.x, z: m.pos.z, mine: m.owner === 0, armed: m.age >= MINE.arm, age: m.age })), this.clock);
     this.effects.update(dt);
     this.arena.setZone(duel.zone, duel.time >= MATCH.overtime && duel.phase !== 'countdown', this.clock);
     this.moveCamera(duel, shown, dt);
@@ -352,14 +380,8 @@ export class View {
     model.material.emissiveIntensity = a.flash * (this.reducedMotion ? 0.25 : 0.75);
     model.material.color.setScalar(r.dead ? 0.28 : 1);
 
-    if (model.blade) this.poseBlade(a, r, dt);
-    if (model.turret && model.barrel) {
-      a.recoil = Math.max(0, a.recoil - dt * 7);
-      model.turret.rotation.y = wrapAngle(r.turret - at.heading);
-      model.barrel.position.z = -a.recoil * 0.28;
-    }
-
-    this.poseParts(a, r, dt);
+    a.recoil = Math.max(0, a.recoil - dt * 7);
+    this.poseParts(a, r, at.heading, dt);
 
     const world = (v: THREE.Vector3) => ({ x: at.x + f.x * v.z + f.z * v.x, z: at.z + f.z * v.z - f.x * v.x });
     a.smoke -= dt;
@@ -384,12 +406,13 @@ export class View {
     }
   }
 
-  private poseParts(a: Actor, r: Robot, dt: number): void {
-    for (const p of a.model.parts) {
+  private poseParts(a: Actor, r: Robot, heading: number, dt: number): void {
+    a.model.parts.forEach((p, i) => {
       const state = r.parts.find((x) => x.mount === p.fitting.mount);
       p.group.visible = state?.intact ?? true;
       if (p.spinner && !r.dead) p.spinner.rotation.y += dt * (r.sawRunning ? (r.intent === 'spinup' || r.intent === 'press' ? 34 : 20) : 0.6);
-      if (!state) continue;
+      if (!state) return;
+      this.poseMover(a, p, state, i, heading, dt);
       if (state.biting && dt > 0 && Math.random() < 0.6) {
         const d = p.fitting.mount === 'left' ? 1 : -1;
         const f = forward(r.heading);
@@ -399,31 +422,34 @@ export class View {
       }
       const targetable = Number.isFinite(state.durability) && state.intact;
       p.frame.visible = targetable;
-      if (!targetable) continue;
+      if (!targetable) return;
       // Teal while sound, orange as it is about to go. A survivor stays lit on the wreck.
       const left = clamp(state.durability / PART_RULES.durability, 0, 1);
       p.frame.material.color.setHex(left > 0.99 ? 0x7ff0e0 : left > 0.5 ? 0xffd27a : 0xff7a3a);
       p.frame.material.opacity = r.dead ? 1 : 0.8;
-    }
+    });
   }
 
-  private poseBlade(a: Actor, r: Robot, dt: number): void {
-    const rest = -2.5; // folded back along the right flank
-    let angle = rest;
-    let reach = 0.62;
-    let rate = 9;
-    if (r.slashTime >= 0) {
-      angle = Duel.bladeAngle(r.slashTime);
-      reach = 1;
+  private poseMover(a: Actor, p: PartModel, state: RobotPart, index: number, heading: number, dt: number): void {
+    if (!p.mover) return;
+    const mount = p.fitting.mount;
+    if (state.part === 'cannon') {
+      p.mover.rotation.y = wrapAngle(state.turret - heading);
+      if (p.barrel) p.barrel.position.z = -a.recoil * 0.28;
+    } else if (state.part === 'piston') {
+      const t = state.active;
+      const out = t < 0 ? 0 : t < SHOVE.windup ? -0.15 : 1.1 * (1 - (t - SHOVE.windup) / (SHOVE.extended - SHOVE.windup));
+      p.mover.position.z = out;
+    } else if (state.part === 'swing') {
+      const arm = a.arms[index]!;
+      const swinging = state.active >= 0;
+      const angle = swinging ? Duel.swingAngle(mount, state.active) : armRest(mount);
       // Snap to the simulated angle during the sweep so what you see is what hits.
-      rate = r.slashTime < BLADE.windup ? 45 : 1000;
+      const k = 1 - Math.exp(-(!swinging ? 9 : state.active < BLADE.windup ? 45 : 1000) * dt);
+      arm.angle += (angle - arm.angle) * k;
+      arm.reach += ((swinging ? 1 : 0.62) - arm.reach) * k;
+      poseArm(p, arm.angle, arm.reach);
     }
-    const k = 1 - Math.exp(-rate * dt);
-    a.bladeAngle += (angle - a.bladeAngle) * k;
-    a.bladeReach += (reach - a.bladeReach) * k;
-    const blade = a.model.blade!;
-    blade.rotation.y = a.bladeAngle;
-    blade.scale.set(1, 1, a.bladeReach);
   }
 
   private poseOverlays(duel: Duel, shown: [Vec2 & { heading: number }, Vec2 & { heading: number }], dt: number): void {
@@ -437,24 +463,44 @@ export class View {
     }
 
     const p = duel.player;
-    const aiming = p.aiming && duel.phase === 'fight';
-    this.aimLine.mesh.visible = aiming;
-    if (aiming) {
-      const wall = duel.physics.rayWall(shown[0], forward(p.turret), CANNON.range);
-      this.aimLine.set(shown[0].x, shown[0].z, p.turret, wall?.distance ?? CANNON.range);
-    }
+    const guns = p.parts.filter((x) => x.part === 'cannon');
+    this.aimLines.forEach((line, i) => {
+      const gun = guns[i];
+      line.mesh.visible = !!gun?.aiming && duel.phase === 'fight';
+      if (!gun || !line.mesh.visible) return;
+      const base = Duel.gunBase(p, gun);
+      const from = { x: base.x + shown[0].x - p.pos.x, z: base.z + shown[0].z - p.pos.z };
+      const wall = duel.physics.rayWall(from, forward(gun.turret), CANNON.range);
+      line.set(from.x, from.z, gun.turret, wall?.distance ?? CANNON.range);
+    });
 
-    const slashing = p.slashTime >= 0;
-    const u = this.slash.uniforms;
-    if (slashing) {
-      this.slash.mesh.visible = true;
-      this.slash.mesh.position.set(shown[0].x, 1.12, shown[0].z);
-      this.slash.mesh.rotation.y = shown[0].heading;
-      u.uHead.value = Duel.bladeAngle(p.slashTime);
-      u.uAlpha.value = p.slashTime > BLADE.windup ? 0.75 : 0;
-    } else {
-      u.uAlpha.value = Math.max(0, u.uAlpha.value - dt * 6);
-      this.slash.mesh.visible = u.uAlpha.value > 0;
+    const arms = p.parts.filter((x) => x.part === 'swing');
+    this.slashes.forEach((fan, i) => {
+      const arm = arms[i];
+      const u = fan.uniforms;
+      if (arm && arm.active >= 0) {
+        fan.mesh.visible = true;
+        fan.mesh.position.set(shown[0].x, ARM.y, shown[0].z);
+        fan.mesh.rotation.y = shown[0].heading + MOUNT_YAW[arm.mount];
+        fan.mesh.scale.x = arm.mount === 'right' ? -1 : 1;
+        u.uHead.value = Duel.bladeAngle(arm.active);
+        u.uAlpha.value = arm.active > BLADE.windup ? 0.75 : 0;
+      } else {
+        u.uAlpha.value = Math.max(0, u.uAlpha.value - dt * 6);
+        fan.mesh.visible = u.uAlpha.value > 0;
+      }
+    });
+
+    // Streaks run toward whoever is pulling.
+    for (const r of duel.robots) {
+      if (!r.parts.some((x) => x.part === 'magnet' && x.active >= 0) || dt <= 0) continue;
+      const other = duel.robots[1 - r.index]!;
+      const dx = r.pos.x - other.pos.x;
+      const dz = r.pos.z - other.pos.z;
+      const t = Math.random() * 0.6;
+      this.effects.puff(other.pos.x + dx * t + (Math.random() - 0.5), 0.9, other.pos.z + dz * t + (Math.random() - 0.5), {
+        color: 0x8fd0ff, size: 0.42, life: 0.28, vx: dx * 1.8, vz: dz * 1.8, alpha: 0.9, grow: 0.5,
+      });
     }
 
     const winding = foe.intent === 'spinup' || foe.intent === 'press';
@@ -521,6 +567,20 @@ export class View {
   get dead(): boolean {
     return this.renderer.getContext().isContextLost();
   }
+}
+
+/** Folded pose. The front arm lies back along the right flank, a side arm points ahead along its own. */
+function armRest(mount: Mount): number {
+  return mount === 'left' ? 0.12 : mount === 'right' ? -0.12 : -2.5;
+}
+
+/** Turn an arm so its tip lies at `angle` as seen from the robot's centre, whatever its pivot. */
+function poseArm(p: PartModel, angle: number, reach: number): void {
+  const side = p.fitting.mount === 'left' ? ARM.sideOffset : p.fitting.mount === 'right' ? -ARM.sideOffset : 0;
+  const x = Math.sin(angle) * BLADE.reach * reach - side;
+  const z = Math.cos(angle) * BLADE.reach * reach;
+  p.mover!.rotation.y = Math.atan2(x, z);
+  p.mover!.scale.z = Math.hypot(x, z) / BLADE.reach;
 }
 
 function disposeModel(m: RobotModel): void {

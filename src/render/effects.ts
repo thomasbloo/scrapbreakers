@@ -4,7 +4,8 @@ import type { Vec2 } from '../sim/math';
 const SPARKS = 140;
 const PUFFS = 150;
 const DEBRIS = 36;
-const SHOTS = 12;
+const SHOTS = 20;
+const MINES = 6;
 
 interface Particle { life: number; max: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number }
 const blank = (): Particle => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1 });
@@ -30,6 +31,8 @@ export class Effects {
 
   private rings: { mesh: THREE.Mesh; life: number; max: number; size: number }[] = [];
   private shots: THREE.InstancedMesh;
+  private mines: THREE.InstancedMesh;
+  private lamps: THREE.InstancedMesh;
   private tmp = new THREE.Object3D();
   private color = new THREE.Color();
 
@@ -65,7 +68,11 @@ export class Effects {
       new THREE.BoxGeometry(0.34, 0.1, 0.24), new THREE.MeshStandardMaterial({ roughness: 0.7 }), DEBRIS);
     this.shots = new THREE.InstancedMesh(
       new THREE.BoxGeometry(0.13, 0.13, 1.1), new THREE.MeshBasicMaterial({ color: 0xffe9a0 }), SHOTS);
-    for (const m of [lines, points, this.debrisMesh, this.shots]) {
+    this.mines = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.26, 0.36, 0.16, 10), new THREE.MeshStandardMaterial({ color: 0x4a5257, roughness: 0.6, flatShading: true }), MINES);
+    this.lamps = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.13, 0.13, 0.1, 8), new THREE.MeshBasicMaterial(), MINES);
+    for (const m of [lines, points, this.debrisMesh, this.shots, this.mines, this.lamps]) {
       m.frustumCulled = false;
       this.group.add(m);
     }
@@ -179,6 +186,42 @@ export class Effects {
     this.shots.instanceMatrix.needsUpdate = true;
   }
 
+  /** Mines on the floor. Yours blink amber, theirs red, and an unarmed one stays dark. */
+  setMines(list: { x: number; z: number; mine: boolean; armed: boolean; age: number }[], clock: number): void {
+    for (let i = 0; i < MINES; i++) {
+      const m = list[i];
+      this.tmp.rotation.set(0, 0, 0);
+      this.tmp.scale.setScalar(m ? 1 : 0);
+      this.tmp.position.set(m?.x ?? 0, m ? 0.08 + Math.max(0, 0.7 - m.age * 4) : 0, m?.z ?? 0);
+      this.tmp.updateMatrix();
+      this.mines.setMatrixAt(i, this.tmp.matrix);
+      this.tmp.position.y += 0.12;
+      this.tmp.updateMatrix();
+      this.lamps.setMatrixAt(i, this.tmp.matrix);
+      const lit = m?.armed && Math.sin(clock * 9 + i) > -0.2;
+      this.lamps.setColorAt(i, this.color.setHex(!lit ? 0x2a1512 : m!.mine ? 0xffb52e : 0xff3018));
+    }
+    this.mines.instanceMatrix.needsUpdate = this.lamps.instanceMatrix.needsUpdate = true;
+    if (this.lamps.instanceColor) this.lamps.instanceColor.needsUpdate = true;
+  }
+
+  /** A jagged streak of light between two robots. */
+  bolt(from: Vec2, to: Vec2): void {
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const n = 14;
+    let bend = 0;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      if (i % 3 === 0) bend = i === 0 || i === n ? 0 : (Math.random() - 0.5) * 0.34;
+      this.puff(from.x + dx * t - dz * bend, 1.7 - 0.8 * t, from.z + dz * t + dx * bend, {
+        color: i % 2 ? 0xffffff : 0x8fe6ff, size: 0.34, life: 0.2, alpha: 1, grow: 1.4,
+      });
+    }
+    this.flash(to, 1.6);
+    this.spark(to, { x: dx, z: dz }, 10, 9);
+  }
+
   update(dt: number): void {
     const pos = this.sparkGeo.getAttribute('position') as THREE.BufferAttribute;
     const col = this.sparkGeo.getAttribute('color') as THREE.BufferAttribute;
@@ -248,5 +291,6 @@ export class Effects {
     for (const p of [...this.sparks, ...this.puffs, ...this.debris]) p.life = 0;
     for (const r of this.rings) r.life = 0;
     this.setShots([]);
+    this.setMines([], 0);
   }
 }

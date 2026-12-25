@@ -1,5 +1,5 @@
 // Headless three-fight trials with scripted drivers. Guides tuning only.
-import { ENEMY_PARTS, TRIAL, type EnemyId } from '../src/config/parts';
+import { TRIAL, type EnemyId } from '../src/config/parts';
 import { BLADE, CANNON, PLAYER_RIGS, SIM, type PlayerRigId } from '../src/config/tuning';
 import { Trial, type Choice, type TrialPhase } from '../src/run/trial';
 import { idleCommand, type Command } from '../src/sim/drive';
@@ -46,13 +46,13 @@ function makeDriver(skill: Skill, rng: () => number) {
       urgent = Math.abs(lateral) < 1.8 && r < 9;
     } else {
       side = 0;
-      const gun = p.rig.primary === 'gun';
+      const gun = p.actions[0]?.kind === 'gun';
       if (skill.dodge && cutting) goal = gun ? { x: p.pos.x + dx, z: p.pos.z + dz } : { x: foe.pos.x + f.z * 2.4 - f.x, z: foe.pos.z - f.x * 2.4 - f.z };
       else if (gun && r < 7) goal = { x: p.pos.x + dx, z: p.pos.z + dz };
     }
     // With a salvaged saw: once close to a target that is not charging, keep that side on it.
     const saw = p.parts.find((x) => x.part === 'saw');
-    if (saw && !lane && !cutting && r < 4.5 && p.rig.primary !== 'gun') {
+    if (saw && !lane && !cutting && r < 4.5 && p.actions[0]?.kind !== 'gun') {
       const s = saw.mount === 'left' ? -1 : 1;
       const u = { x: -dx / r, z: -dz / r };
       const lean = Math.max(-1, Math.min(1.2, (r - 1.9) / 1.6));
@@ -63,12 +63,12 @@ function makeDriver(skill: Skill, rng: () => number) {
     cmd.move = forward(h);
     const bearing = Math.abs(wrapAngle(headingOf(-dx, -dz) - p.heading));
     cmd.boost = p.boostCooldown <= 0 && (urgent ? rng() < 0.3 : p.rig.spikes && bearing < 0.35 && r > 3 && r < 6.5 && rng() < skill.press);
-    if (p.rig.primary === 'slash') cmd.attack = r < BLADE.reach + 0.8 && bearing < 1.3 && rng() < skill.press;
-    if (p.rig.primary === 'gun' && r < CANNON.range) {
+    if (p.actions[0]?.kind === 'slash') cmd.attack = r < BLADE.reach + 0.8 && bearing < 1.3 && rng() < skill.press;
+    if (p.actions[0]?.kind === 'gun' && r < CANNON.range) {
       cmd.aim = headingOf(-dx, -dz) + wander * 0.35;
       cmd.fire = true;
     }
-    if (p.rig.primary === 'handbrake') cmd.hold = !lane && bearing > 1.2;
+    if (p.actions[0]?.kind === 'handbrake') cmd.hold = !lane && bearing > 1.2;
     if (skill.keep) {
       // Wanted: the Sidewinder's saw, or the back half of a Rammer.
       const [ux, uz] = [dx * f.z - dz * f.x, dx * f.x + dz * f.z];
@@ -99,12 +99,12 @@ for (const rig of PLAYER_RIGS.filter((x) => !only || x === only)) {
     let sawIn = 0;
     for (let seed = 1; seed <= N; seed++) {
       const rng = makeRng(seed * 13 + 5);
-      const t = new Trial(rig);
+      const t = new Trial(rig, seed);
       while (t.phase === 'fight') {
         const id: EnemyId = t.enemy;
         const d = new Duel(rig as PlayerRigId, {
           seed: seed * 31 + t.index, countdown: 0, enemyRig: id, enemyHp: TRIAL.hp[id], salvage: true,
-          playerHp: t.loadout.hp, playerFittings: t.loadout.fittings,
+          enemyParts: t.enemyParts[t.index], playerHp: t.loadout.hp, playerFittings: t.loadout.fittings,
         });
         const drive = makeDriver(skill, rng);
         while (d.phase !== 'over') {
@@ -119,14 +119,14 @@ for (const rig of PLAYER_RIGS.filter((x) => !only || x === only)) {
         if (res.winner === 0) {
           won[i]!++;
           wins++;
-          saved += res.salvage.filter((s) => s.intact).length / ENEMY_PARTS[id].length;
+          saved += res.salvage.filter((s) => s.intact).length / res.salvage.length;
           hull[i]!.push((res.hp[0] / d.player.rig.hp) * 100);
         }
         t.finishFight({ won: res.winner === 0, hp: res.hp[0], time: res.time, parts: res.salvage });
         d.dispose();
         if ((t.phase as TrialPhase) === 'salvage') {
           stops++;
-          if (t.offers.some((o) => o.kind === 'part' && !o.blocked)) useful++;
+          if (t.offers.some((o) => o.kind === 'part')) useful++;
           const c: Choice = t.recommend();
           t.choose(c);
           t.advance();

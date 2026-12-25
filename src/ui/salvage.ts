@@ -1,14 +1,12 @@
-import { INTRO, PARTS, PART_RULES, powerUsed, rigOf, type Mount, type PartId } from '../config/parts';
+import { INTRO, PARTS, rigOf, type Mount } from '../config/parts';
 import type { Choice, Offer, Trial } from '../run/trial';
-import { fitRig } from '../config/parts';
-import { RIGS } from '../config/tuning';
 import { $ } from './hud';
-
-const MOUNT_NAMES: Record<Mount, string> = { front: 'Front', left: 'Left', right: 'Right', rear: 'Rear' };
+import { MOUNT_NAMES, controlsLine, names, statRows } from './stats';
 
 export interface SalvageHooks {
   /** Something changed: redraw the rig with this selection. */
   show(selection: Choice, fitted: boolean): void;
+  garage(): void;
   go(): void;
 }
 
@@ -19,6 +17,7 @@ export class SalvageScreen {
 
   constructor(private hooks: SalvageHooks) {
     $('salvage-go').addEventListener('click', () => this.primary());
+    $('salvage-garage').addEventListener('click', () => hooks.garage());
     $('salvage-undo').addEventListener('click', () => {
       if (this.trial?.undo()) this.render();
     });
@@ -26,7 +25,7 @@ export class SalvageScreen {
 
   open(trial: Trial): void {
     this.trial = trial;
-    this.selection = trial.recommend();
+    this.selection = trial.choice ?? trial.recommend();
     this.render();
   }
 
@@ -46,7 +45,7 @@ export class SalvageScreen {
   private render(): void {
     const t = this.trial!;
     const done = t.choice !== null;
-    const best = t.recommend();
+    const best = done ? null : t.recommend();
     const hull = Math.round((t.loadout.hp / t.maxHp) * 100);
     $('salvage-title').textContent = `${rigOf(t.enemy).name} down`;
     $('salvage-sub').textContent = `Hull patched up to ${hull}%. ${done ? 'Ready for the next fight.' : 'Take one thing from the wreck.'}`;
@@ -60,76 +59,78 @@ export class SalvageScreen {
       p.textContent = `Destroyed in the fight: ${t.broken.map((id) => PARTS[id].name.toLowerCase()).join(', ')}`;
       list.append(p);
     }
-    this.details(t, done);
+
+    const s = this.selection;
+    const plan = done ? null : t.plan(s);
+    const after = plan?.ok ? plan.loadout.fittings : t.loadout.fittings;
+    $('stats').innerHTML = statRows(t.rig, t.loadout.fittings, after);
+    this.spots(t, done);
+
+    let note = '';
+    if (done) note = t.loadout.spares.length ? `In storage: ${t.loadout.spares.map((p) => PARTS[p].name.toLowerCase()).join(', ')}.` : '';
+    else if (plan && !plan.ok) note = plan.reason;
+    else if (plan?.ok && plan.displaced) note = `Your ${PARTS[plan.displaced].name.toLowerCase()} goes to storage.`;
+    else if (s.kind === 'part') note = s.mount === 'store' ? 'Kept for later. Fit it in the garage.' : controlsLine(t.rig, after);
+    $('salvage-note').innerHTML = note;
+    $('salvage-note').classList.toggle('bad', !!plan && !plan.ok);
 
     const next = t.next!;
-    $('salvage-next').innerHTML = `<b>Next: ${rigOf(next).name}</b> ${INTRO[next]}`;
-    const s = this.selection;
-    $('salvage-go').textContent = done ? `Fight ${t.index + 2} of 3`
-      : s.kind === 'part' ? `Fit ${PARTS[s.part].name.toLowerCase()}` : s.kind === 'repair' ? 'Repair' : 'Take scrap';
-    $('salvage-undo').hidden = !done;
+    $('salvage-next').innerHTML = `<b>Next: ${rigOf(next).name}</b> ${done ? `Carries ${names(t.enemyParts[t.index + 1]!)}.` : INTRO[next]}`;
+    const go = $<HTMLButtonElement>('salvage-go');
+    const part = s.kind === 'part' ? PARTS[s.part].name.toLowerCase() : '';
+    go.textContent = done ? `Fight ${t.index + 2} of 3`
+      : s.kind === 'part' ? `${s.mount === 'store' ? 'Store' : 'Fit'} ${part}` : s.kind === 'repair' ? 'Repair' : 'Take scrap';
+    go.disabled = !!plan && !plan.ok;
+    $('salvage-undo').hidden = !t.canUndo;
     this.hooks.show(s, done);
   }
 
-  private row(o: Offer, best: Choice, done: boolean): HTMLElement {
+  private row(o: Offer, best: Choice | null, done: boolean): HTMLElement {
     const b = document.createElement('button');
     b.className = 'offer';
     b.setAttribute('role', 'radio');
-    const s = this.selection;
-    const mine = o.kind === s.kind && (o.kind !== 'part' || (s.kind === 'part' && s.part === o.part));
+    const same = (c: Choice | null) => c?.kind === o.kind && (o.kind !== 'part' || (c.kind === 'part' && c.part === o.part));
+    const mine = same(this.selection);
     b.setAttribute('aria-checked', String(mine));
-    const suggested = o.kind === best.kind && (o.kind !== 'part' || (best.kind === 'part' && best.part === o.part));
     const [name, line] = this.describe(o);
     b.dataset.offer = o.kind === 'part' ? o.part : o.kind;
-    b.innerHTML = `<b>${name}${suggested && !done ? '<em>Suggested</em>' : ''}</b><span>${line}</span>`;
-    b.disabled = (o.kind === 'part' && o.blocked !== null) || (done && !mine);
+    b.innerHTML = `<b>${name}${same(best) ? '<em>Suggested</em>' : ''}</b><span>${line}</span>`;
+    b.disabled = done && !mine;
     b.addEventListener('click', () => {
-      if (o.kind === 'part') {
-        const keep = s.kind === 'part' && s.part === o.part ? s.mount : o.mounts[0]!;
-        this.select({ kind: 'part', part: o.part, mount: keep });
-      } else this.select({ kind: o.kind });
+      if (o.kind !== 'part') this.select({ kind: o.kind });
+      else if (!mine) this.select({ kind: 'part', part: o.part, mount: this.defaultSpot(o.part) });
     });
     return b;
   }
 
-  private describe(o: Offer): [string, string] {
-    if (o.kind === 'scrap') return [`Strip it for ${o.amount} scrap`, 'Adds to your trial record. There is no shop yet.'];
-    if (o.kind === 'repair') return ['Basic repair', `Restores up to ${o.hp} health.`];
-    return [PARTS[o.part].name, o.blocked ?? PARTS[o.part].effect];
+  /** Prefer a mount that pushes nothing off, then a swap, then storage. */
+  private defaultSpot(part: Extract<Offer, { kind: 'part' }>['part']): Mount | 'store' {
+    const spots = this.trial!.spots(part);
+    const free = spots.find((s) => s.mount !== 'store' && s.plan.ok && !s.plan.displaced);
+    return (free ?? spots.find((s) => s.plan.ok) ?? spots[0]!).mount;
   }
 
-  /** Before and after, so weight and handling are never a surprise. */
-  private details(t: Trial, done: boolean): void {
+  private describe(o: Offer): [string, string] {
+    if (o.kind === 'scrap') return [`Strip it for ${o.amount} scrap`, 'Counts toward your trial. There is no shop yet.'];
+    if (o.kind === 'repair') return ['Basic repair', `Restores up to ${o.hp} health.`];
+    return [PARTS[o.part].name, PARTS[o.part].effect];
+  }
+
+  /** Where the selected part could go. Blocked places can still be tapped, to read why. */
+  private spots(t: Trial, done: boolean): void {
     const s = this.selection;
-    const mounts = $('mounts');
-    mounts.innerHTML = '';
-    const before = done && s.kind === 'part' ? t.loadout.fittings.slice(0, -1) : t.loadout.fittings;
-    const after = s.kind === 'part' ? [...before, { part: s.part as PartId, mount: s.mount }] : before;
-    if (s.kind === 'part') {
-      const offer = t.offers.find((o) => o.kind === 'part' && o.part === s.part);
-      const options = offer?.kind === 'part' ? offer.mounts : [];
-      for (const m of options) {
-        const b = document.createElement('button');
-        b.textContent = MOUNT_NAMES[m];
-        b.dataset.mount = m;
-        b.setAttribute('aria-pressed', String(m === s.mount));
-        b.disabled = done && m !== s.mount;
-        b.addEventListener('click', () => this.select({ ...s, mount: m }));
-        mounts.append(b);
-      }
+    const holder = $('mounts');
+    holder.innerHTML = '';
+    if (s.kind !== 'part' || done) return;
+    for (const spot of t.spots(s.part)) {
+      const b = document.createElement('button');
+      const swap = spot.plan.ok && spot.plan.displaced;
+      b.innerHTML = spot.mount === 'store' ? 'Store' : `${MOUNT_NAMES[spot.mount]}${swap ? '<small>swap</small>' : ''}`;
+      b.dataset.mount = spot.mount;
+      b.classList.toggle('no', !spot.plan.ok);
+      b.setAttribute('aria-pressed', String(spot.mount === s.mount));
+      b.addEventListener('click', () => this.select({ ...s, mount: spot.mount }));
+      holder.append(b);
     }
-    const a = fitRig(RIGS[t.rig], before);
-    const b = fitRig(RIGS[t.rig], after);
-    const line = (label: string, x: number, y: number, digits: number, unit: string, lowerIsWorse: boolean) => {
-      const same = x.toFixed(digits) === y.toFixed(digits);
-      const cls = same ? '' : (y > x) === lowerIsWorse ? 'up' : 'down';
-      return `<div><dt>${label}</dt><dd class="${cls}">${same ? '' : `${x.toFixed(digits)} → `}<b>${y.toFixed(digits)}</b>${unit}</dd></div>`;
-    };
-    $('stats').innerHTML = [
-      line('Weight', a.mass, b.mass, 0, '', false),
-      line('Top speed', a.maxSpeed, b.maxSpeed, 1, ' m/s', true),
-      line('Turning', a.turnDeg, b.turnDeg, 0, '°/s', true),
-      line('Power', powerUsed(t.rig, before), powerUsed(t.rig, after), 0, ` of ${PART_RULES.powerCapacity}`, false),
-    ].join('');
   }
 }

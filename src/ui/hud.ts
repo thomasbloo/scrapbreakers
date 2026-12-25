@@ -1,23 +1,25 @@
 import { PARTS, PART_RULES } from '../config/parts';
-import { BLADE, CANNON, MATCH, type RigDef } from '../config/tuning';
+import { BLADE, CANNON, COIL, MAGNET, MATCH, SHOVE, type RigDef } from '../config/tuning';
 import type { TouchController } from '../input/touch';
 import type { View } from '../render/view';
 import type { Duel, HitInfo, SimEvent, WeaponId } from '../sim/duel';
 import { clamp } from '../sim/math';
-import type { Intent } from '../sim/robot';
+import type { Action, Intent, Robot } from '../sim/robot';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export const WEAPON_NAMES: Record<WeaponId, string> = {
-  blade: 'Blade', spikes: 'Front spikes', saw: 'Saw', cannon: 'Cannon', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
+  blade: 'Blade', spikes: 'Front spikes', saw: 'Saw', cannon: 'Cannon', piston: 'Shove piston', mine: 'Mine', arc: 'Electric arc', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
 };
 
 const ICONS: Record<string, string> = {
   slash: '<path d="M8 40c-3-14 6-31 32-34-9 5-19 13-24 24l8 3z"/>',
   handbrake: '<path fill-rule="evenodd" d="M24 5a19 19 0 1 0 0 38 19 19 0 0 0 0-38m0 6a13 13 0 1 1 0 26 13 13 0 0 1 0-26"/><path d="M21 15h6v12h-6zm0 14h6v5h-6z"/>',
   gun: '<path d="M21 3h6v11h-6zm0 31h6v11h-6zM3 21h11v6H3zm31 0h11v6H34z"/><circle cx="24" cy="24" r="4" style="fill:inherit;stroke:none"/>',
+  shove: '<path d="M4 18h17v12H4zM24 8h6v32h-6zM33 14l12 10-12 10z"/>',
+  magnet: '<path fill-rule="evenodd" d="M8 6h10v18a6 6 0 0 0 12 0V6h10v18a16 16 0 0 1-32 0zm0 8h10v-3H8zm22 0h10v-3H30z"/>',
 };
-const LABELS: Record<string, string> = { slash: 'Slash', handbrake: 'Brake', gun: 'Gun' };
+export const LABELS: Record<string, string> = { slash: 'Slash', handbrake: 'Brake', gun: 'Gun', shove: 'Shove', magnet: 'Pull' };
 
 const INTENTS: Record<Intent, [text: string, cls: string]> = {
   idle: ['', ''], approach: ['Closing in', ''], lineup: ['Lining up', ''], reposition: ['Backing off', ''],
@@ -39,7 +41,8 @@ class Cached {
 
 export class Hud {
   private root = $('hud');
-  private primary = $('primary');
+  /** Big action button, then the smaller one. */
+  private buttons = [$('primary'), $('second')];
   private boost = $('boost');
   private stick = $('stick');
   private knob = $('knob');
@@ -61,7 +64,7 @@ export class Hud {
       holder.append(el);
       this.floats.push(el);
     }
-    $('pips').innerHTML = '<i></i>'.repeat(CANNON.magazine);
+    for (const b of this.buttons) b.querySelector('.pips')!.innerHTML = '<i></i>'.repeat(CANNON.magazine);
   }
 
   start(duel: Duel, round = '', tip = ''): void {
@@ -70,14 +73,21 @@ export class Hud {
     const rig: RigDef = duel.player.rig;
     $('me-name').textContent = rig.name;
     $('foe-name').textContent = duel.foe.rig.name;
-    this.primary.querySelector('.icon')!.innerHTML = ICONS[rig.primary] ?? '';
-    this.primary.querySelector('label')!.textContent = LABELS[rig.primary] ?? '';
-    const automatic = [rig.spikes && ['spikes', 'Spikes'], duel.player.has('saw') && ['saw', 'Saw']].filter(Boolean) as [string, string][];
+    const actions = duel.player.actions;
+    this.buttons.forEach((el, i) => {
+      const kind = actions[i]?.kind;
+      el.hidden = !kind;
+      el.querySelector('.icon')!.innerHTML = kind ? ICONS[kind]! : '';
+      el.querySelector('label')!.textContent = kind ? LABELS[kind]! : '';
+      el.querySelector<HTMLElement>('.pips')!.hidden = kind !== 'gun';
+    });
+    const automatic = [rig.spikes && ['spikes', 'Spikes'], duel.player.has('saw') && ['saw', 'Saw'],
+      duel.player.has('coil') && ['coil', 'Coil'], duel.player.has('mines') && ['mines', 'Mines']].filter(Boolean) as [string, string][];
     this.passive.innerHTML = automatic.map(([id, name]) => `<div data-id="${id}">${name}<em>auto</em></div>`).join('');
-    this.passive.classList.toggle('high', rig.primary === 'gun');
+    this.passive.classList.toggle('high', actions[0]?.kind === 'gun');
+    this.passive.classList.toggle('top', actions.length > 1);
     $('foe-parts').innerHTML = duel.foe.parts.map((p) => `<div data-mount="${p.mount}">${PARTS[p.part].name}<i></i></div>`).join('');
     $('round').textContent = round;
-    $('pips').hidden = rig.primary !== 'gun';
     $('me-note').textContent = '';
     this.noteLeft = this.noteDamage = this.bannerLeft = 0;
     this.banner.innerHTML = '';
@@ -97,7 +107,7 @@ export class Hud {
       else if (e.type === 'partBroken') {
         this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} destroyed`, 'part', 22);
       } else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
-      else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, 'Out of range', 'info', 17);
+      else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, e.reason === 'arc' ? 'Turn the gun side to it' : 'Out of range', 'info', 17);
       else if (e.type === 'hit') this.hit(e.hit, view);
     }
   }
@@ -170,21 +180,20 @@ export class Hud {
     });
 
     this.control(this.boost, 'boost', 1 - p.boostCooldown / p.rig.boost.cooldown, p.boostCooldown <= 0, touch.boostDown);
-    let fill = 1;
-    if (p.rig.primary === 'slash') fill = 1 - p.slashCooldown / BLADE.cooldown;
-    if (p.rig.primary === 'gun') fill = p.reload > 0 ? 1 - p.reload / CANNON.reload : 1;
-    this.control(this.primary, 'primary', fill, fill >= 1, p.handbrake || touch.primaryDown);
-    if (p.rig.primary === 'gun') {
-      c.set('ammo', String(p.ammo), () => {
-        [...$('pips').children].forEach((el, i) => el.classList.toggle('out', i >= p.ammo));
-      });
-    }
+    p.actions.forEach((a, i) => this.action(a, i, p, !!touch.buttons[i]!.press));
     for (const part of foe.parts) {
       const left = part.intact ? clamp(part.durability / PART_RULES.durability, 0, 1) : 0;
       c.set(`part-${part.mount}`, left.toFixed(2), () => {
         const el = $('foe-parts').querySelector<HTMLElement>(`[data-mount=${part.mount}]`)!;
         el.className = !part.intact ? 'lost' : left < 0.6 ? 'worn' : '';
         el.querySelector('i')!.style.transform = `scaleX(${left})`;
+      });
+    }
+    const coil = p.find('coil');
+    if (coil) {
+      c.set('coil', String(coil.charge), (v) => {
+        this.lamp('coil', coil.charge === COIL.every - 1);
+        this.passive.querySelector('[data-id=coil] em')!.textContent = `${v}/${COIL.every}`;
       });
     }
     if (p.has('saw')) {
@@ -206,6 +215,21 @@ export class Hud {
 
   private lamp(id: string, on: boolean): void {
     this.passive.querySelector(`[data-id=${id}]`)?.classList.toggle('live', on);
+  }
+
+  private action(a: Action, i: number, p: Robot, held: boolean): void {
+    const part = a.part;
+    let fill = 1;
+    if (part?.part === 'swing') fill = 1 - part.cooldown / BLADE.cooldown;
+    else if (part?.part === 'piston') fill = 1 - part.cooldown / SHOVE.cooldown;
+    else if (part?.part === 'magnet') fill = 1 - part.cooldown / MAGNET.cooldown;
+    else if (part?.part === 'cannon') fill = part.reload > 0 ? 1 - part.reload / CANNON.reload : 1;
+    const el = this.buttons[i]!;
+    this.control(el, `action${i}`, fill, fill >= 1, (a.kind === 'handbrake' && p.handbrake) || held);
+    if (part?.part !== 'cannon') return;
+    this.cache.set(`ammo${i}`, String(part.ammo), () => {
+      [...el.querySelector('.pips')!.children].forEach((pip, n) => pip.classList.toggle('out', n >= part.ammo));
+    });
   }
 
   private control(el: HTMLElement, key: string, fill: number, ready: boolean, down: boolean): void {
@@ -239,13 +263,15 @@ export class Hud {
   }
 
   private placeAim(touch: TouchController): void {
-    const a = touch.kind === 'gun' ? touch.aimOffset : null;
-    this.cache.set('aim', a ? `${a.x | 0},${a.y | 0}` : '', () => {
-      const el = $('aim');
-      el.style.opacity = a ? '0.9' : '0';
-      if (!a) return;
-      const k = Math.min(1, 46 / (Math.hypot(a.x, a.y) || 1));
-      el.style.transform = `translate(${a.x * k}px, ${a.y * k}px)`;
+    touch.buttons.forEach((b, i) => {
+      const a = b.kind === 'gun' ? b.offset : null;
+      this.cache.set(`aim${i}`, a ? `${a.x | 0},${a.y | 0}` : '', () => {
+        const el = this.buttons[i]!.querySelector<HTMLElement>('.aim')!;
+        el.style.opacity = a ? '0.9' : '0';
+        if (!a) return;
+        const k = Math.min(1, 46 / (Math.hypot(a.x, a.y) || 1));
+        el.style.transform = `translate(${a.x * k}px, ${a.y * k}px)`;
+      });
     });
   }
 

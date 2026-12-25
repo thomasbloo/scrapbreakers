@@ -1,18 +1,21 @@
 import {
-  ARENA, BLADE, BODY, BOOST_BUFFER, CANNON, CONTACT, MATCH, PRESS_BUFFER, RIGS, SIM, SPIKES, WALL,
+  ARENA, BLADE, BODY, BOOST_BUFFER, CANNON, COIL, CONTACT, MAGNET, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
   type PlayerRigId, type RigDef,
 } from '../config/tuning';
-import { ENEMY_PARTS, PART_RULES, SAW, fitRig, strip, type EnemyId, type Fitting, type PartId } from '../config/parts';
+import { ENEMY_LOADOUTS, PART_RULES, SAW, STOCK, fitRig, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { RammerAI, SidewinderAI, type Controller } from './ai';
-import { idleCommand, stepDrive, type Command } from './drive';
+import { idleAction, idleCommand, stepDrive, type ActionInput, type Command } from './drive';
 import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from './math';
-import { PhysicsWorld, mountOffset, type Contact } from './physics';
+import { MOUNT_YAW, PhysicsWorld, mountOffset, type Contact } from './physics';
 import { Robot, type RobotPart } from './robot';
 import {
-  bodyCheckDamage, hitSide, insideMargin, isFlank, spikeDamage, spikesBite, wallDamage, zoneScale, type HitSide,
+  bodyCheckDamage, clampInside, hitSide, insideMargin, isFlank, spikeDamage, spikesBite, wallDamage, zoneScale, type HitSide,
 } from './rules';
 
-export type WeaponId = 'blade' | 'spikes' | 'saw' | 'cannon' | 'body' | 'wall' | 'zone';
+export type WeaponId = 'blade' | 'spikes' | 'saw' | 'cannon' | 'piston' | 'mine' | 'arc' | 'body' | 'wall' | 'zone';
+
+/** Hits by touch, which are what charges an arc coil. The arc itself is not one, so it can never feed itself. */
+const CONTACT_HITS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes', 'saw', 'piston', 'body']);
 
 export interface HitInfo {
   target: 0 | 1;
@@ -37,19 +40,26 @@ export type SimEvent =
   | { type: 'count'; value: number }
   | { type: 'start' }
   | { type: 'hit'; hit: HitInfo }
-  | { type: 'partBroken'; robot: 0 | 1; part: PartId; mount: Fitting['mount']; at: Vec2 }
+  | { type: 'partBroken'; robot: 0 | 1; part: PartId; mount: Mount; at: Vec2 }
   | { type: 'thud'; point: Vec2; normal: Vec2; speed: number }
   | { type: 'slash'; robot: 0 | 1 }
+  | { type: 'shove'; robot: 0 | 1; landed: boolean }
+  | { type: 'pull'; robot: 0 | 1 }
+  | { type: 'mine'; at: Vec2 }
+  | { type: 'blast'; at: Vec2 }
+  | { type: 'arc'; from: Vec2; to: Vec2 }
   | { type: 'boost'; robot: 0 | 1 }
   | { type: 'shot'; robot: 0 | 1; from: Vec2; heading: number; aimed: boolean }
   | { type: 'shotEnd'; point: Vec2; wall: boolean }
   | { type: 'reload'; robot: 0 | 1 }
-  | { type: 'denied'; robot: 0 | 1; reason: 'range' | 'boost' }
+  | { type: 'denied'; robot: 0 | 1; reason: 'range' | 'arc' | 'boost' }
   | { type: 'overtime' }
   | { type: 'ko'; robot: 0 | 1 }
   | { type: 'result'; result: DuelResult };
 
 export interface Projectile { id: number; owner: 0 | 1; pos: Vec2; prev: Vec2; dir: Vec2; travelled: number; aimed: boolean }
+
+export interface Mine { id: number; owner: 0 | 1; pos: Vec2; age: number }
 
 export interface WeaponTally { hits: number; damage: number }
 
@@ -77,8 +87,11 @@ export interface DuelOptions {
   enemyRig?: EnemyId;
   /** Give the enemy breakable, targetable equipment. Off for the single duel. */
   salvage?: boolean;
+  /** Which gear the enemy brings. Defaults to its first loadout. */
+  enemyParts?: Fitting[];
   enemyHp?: number;
   playerHp?: number;
+  /** Everything on the player's rig. Defaults to its stock gear. */
   playerFittings?: Fitting[];
 }
 
@@ -90,6 +103,7 @@ export class Duel {
   countdown: number;
   robots: [Robot, Robot];
   projectiles: Projectile[] = [];
+  mines: Mine[] = [];
   result: DuelResult | null = null;
   lastHit: HitInfo | null = null;
   readonly rng: () => number;
@@ -119,11 +133,11 @@ export class Duel {
       for (const f of fittings) this.physics.addPart(hull, rig, f);
       return new Robot(rig, index, hull, fittings, breakable);
     };
-    const gear = options.playerFittings ?? [];
+    const gear = options.playerFittings ?? STOCK[playerRig];
     const foeRig = { ...RIGS[foeId], hp: options.enemyHp ?? RIGS[foeId].hp };
     this.robots = [
-      make(fitRig(RIGS[playerRig], gear), 0, gear, false),
-      make(foeRig, 1, options.salvage ? ENEMY_PARTS[foeId] : [], true),
+      make(fitRig(playerRig, gear), 0, gear, false),
+      make(foeRig, 1, options.salvage ? options.enemyParts ?? ENEMY_LOADOUTS[foeId][0]! : [], true),
     ];
     if (options.playerHp !== undefined) this.robots[0].hp = Math.min(options.playerHp, this.robots[0].rig.hp);
     if (this.countdown <= 0) this.phase = 'fight';
@@ -176,9 +190,9 @@ export class Duel {
 
     this.resolveHullContact(before, live, dt);
     for (const r of this.robots) this.resolveWallContact(r, before[r.index], live);
-    for (const r of this.robots) this.stepSlash(r, live, dt);
-    for (const r of this.robots) this.stepSaw(r, live, dt);
+    for (const r of this.robots) this.stepParts(r, live, dt);
     this.stepProjectiles(live, dt);
+    this.stepMines(live, dt);
 
     if (live) {
       this.stepOvertime(dt);
@@ -217,19 +231,21 @@ export class Duel {
     r.boostLeft = down(r.boostLeft);
     r.boostCooldown = down(r.boostCooldown);
     r.stagger = down(r.stagger);
-    r.slashCooldown = down(r.slashCooldown);
-    r.shotCooldown = down(r.shotCooldown);
-    r.attackBuffer = down(r.attackBuffer);
     r.boostBuffer = down(r.boostBuffer);
     r.wallCooldown = down(r.wallCooldown);
-    if (r.reload > 0) {
-      r.reload = down(r.reload);
-      if (r.reload === 0) r.ammo = CANNON.magazine;
+    for (const p of r.parts) {
+      p.cooldown = down(p.cooldown);
+      p.buffer = down(p.buffer);
+      if (p.reload > 0) {
+        p.reload = down(p.reload);
+        if (p.reload === 0) p.ammo = CANNON.magazine;
+      }
     }
+    if (r.wasBoosting && !r.boosting) this.dropMine(r);
+    r.wasBoosting = r.boosting;
   }
 
   private act(r: Robot, cmd: Command): void {
-    if (cmd.attack) r.attackBuffer = PRESS_BUFFER;
     if (cmd.boost) {
       r.boostBuffer = BOOST_BUFFER;
       if (r.boostCooldown > BOOST_BUFFER) this.events.push({ type: 'denied', robot: r.index, reason: 'boost' });
@@ -242,65 +258,102 @@ export class Duel {
       this.events.push({ type: 'boost', robot: r.index });
     }
 
-    r.handbrake = r.rig.primary === 'handbrake' && cmd.hold;
+    const inputs: ActionInput[] = [cmd, cmd.second ?? idleAction()];
+    r.handbrake = r.actions.some((a, i) => a.kind === 'handbrake' && inputs[i]?.hold);
+    r.actions.forEach((a, i) => {
+      if (a.part && inputs[i]) this.operate(r, a.part, inputs[i]);
+    });
     cmd.hold = r.handbrake;
-
-    if (r.rig.primary === 'slash' && r.attackBuffer > 0 && r.slashCooldown <= 1e-6) {
-      r.attackBuffer = 0;
-      r.slashTime = 0;
-      r.slashHit = false;
-      r.slashCooldown = BLADE.cooldown;
-      this.events.push({ type: 'slash', robot: r.index });
-    }
-    if (r.rig.primary === 'gun') this.stepGun(r, cmd);
   }
 
-  private stepGun(r: Robot, cmd: Command): void {
-    r.aiming = cmd.aim !== null;
-    if (cmd.aim !== null) r.turret = cmd.aim;
-    // Half a step of slack rounds the 0.32 s interval to the nearest tick.
-    if (r.shotCooldown > SIM.dt / 2 || r.reload > 0 || r.ammo <= 0) return;
+  private operate(r: Robot, p: RobotPart, input: ActionInput): void {
+    if (input.attack) p.buffer = PRESS_BUFFER;
+    if (p.part === 'cannon') {
+      this.stepGun(r, p, input);
+      return;
+    }
+    if (p.buffer <= 0 || p.cooldown > 1e-6) return;
+    p.buffer = 0;
+    if (p.part === 'magnet' && this.gap(r) > MAGNET.range) {
+      this.events.push({ type: 'denied', robot: r.index, reason: 'range' });
+      return;
+    }
+    p.active = 0;
+    p.landed = false;
+    p.cooldown = p.part === 'swing' ? BLADE.cooldown : p.part === 'piston' ? SHOVE.cooldown : MAGNET.cooldown;
+    if (p.part === 'swing') this.events.push({ type: 'slash', robot: r.index });
+    if (p.part === 'magnet') this.events.push({ type: 'pull', robot: r.index });
+  }
 
-    if (r.attackBuffer > 0) {
-      r.attackBuffer = 0;
-      const heading = this.autoAim(r);
-      if (heading === null) {
-        this.events.push({ type: 'denied', robot: r.index, reason: 'range' });
+  private gap(r: Robot): number {
+    const foe = this.robots[1 - r.index];
+    return Math.hypot(foe.pos.x - r.pos.x, foe.pos.z - r.pos.z);
+  }
+
+  /** Closest heading a gun can actually point to. A side mount cannot fire through its own hull. */
+  static gunHeading(r: Robot, p: Fitting, wanted: number): number {
+    if (p.mount === 'roof') return wanted;
+    const centre = r.heading + MOUNT_YAW[p.mount];
+    const half = (CANNON.sideArcDeg / 2) * DEG;
+    return centre + clamp(wrapAngle(wanted - centre), -half, half);
+  }
+
+  /** Where shots leave from: the turret centre, or just inside the hull on a side mount. */
+  static gunBase(r: Robot, p: Fitting): Vec2 {
+    if (p.mount === 'roof') return { ...r.pos };
+    const n = forward(r.heading + MOUNT_YAW[p.mount]);
+    return { x: r.pos.x + n.x * r.rig.half.x * 0.8, z: r.pos.z + n.z * r.rig.half.x * 0.8 };
+  }
+
+  private stepGun(r: Robot, p: RobotPart, input: ActionInput): void {
+    p.aiming = input.aim !== null;
+    p.turret = Duel.gunHeading(r, p, input.aim ?? p.turret);
+    // Half a step of slack rounds the 0.32 s interval to the nearest tick.
+    if (p.cooldown > SIM.dt / 2 || p.reload > 0 || p.ammo <= 0) return;
+
+    if (p.buffer > 0) {
+      p.buffer = 0;
+      const heading = this.autoAim(r, p);
+      if (typeof heading === 'string') {
+        this.events.push({ type: 'denied', robot: r.index, reason: heading });
         return;
       }
-      r.turret = heading;
-      this.shoot(r, false);
-    } else if (cmd.fire && cmd.aim !== null) {
-      this.shoot(r, true);
+      p.turret = heading;
+      this.shoot(r, p, false);
+    } else if (input.fire && input.aim !== null) {
+      this.shoot(r, p, true);
     }
   }
 
-  /** Heading to the enemy if it is in range with a clear line, else null. */
-  autoAim(r: Robot): number | null {
+  /** Heading to the enemy if it can be hit from here, else the reason it cannot. */
+  private autoAim(r: Robot, p: RobotPart): number | 'range' | 'arc' {
     const foe = this.robots[1 - r.index];
-    const dx = foe.pos.x - r.pos.x;
-    const dz = foe.pos.z - r.pos.z;
+    const from = Duel.gunBase(r, p);
+    const dx = foe.pos.x - from.x;
+    const dz = foe.pos.z - from.z;
     const dist = Math.hypot(dx, dz);
-    if (foe.dead || dist > CANNON.range + 0.01) return null;
-    if (dist > 1e-3 && this.physics.rayWall(r.pos, { x: dx / dist, z: dz / dist }, dist)) return null;
-    return headingOf(dx, dz);
+    if (foe.dead || dist > CANNON.range + 0.01) return 'range';
+    if (dist > 1e-3 && this.physics.rayWall(from, { x: dx / dist, z: dz / dist }, dist)) return 'range';
+    const heading = headingOf(dx, dz);
+    return Math.abs(wrapAngle(heading - Duel.gunHeading(r, p, heading))) > 1e-3 ? 'arc' : heading;
   }
 
-  private shoot(r: Robot, aimed: boolean): void {
-    const dir = forward(r.turret);
-    // Start the sweep at the turret centre so point-blank targets are not skipped.
+  private shoot(r: Robot, p: RobotPart, aimed: boolean): void {
+    const dir = forward(p.turret);
+    // Start the sweep inside the hull so point-blank targets are not skipped.
+    const base = Duel.gunBase(r, p);
     this.projectiles.push({
-      id: this.nextProjectile++, owner: r.index, pos: { ...r.pos }, prev: { ...r.pos }, dir, travelled: 0, aimed,
+      id: this.nextProjectile++, owner: r.index, pos: { ...base }, prev: { ...base }, dir, travelled: 0, aimed,
     });
-    r.ammo -= 1;
-    r.shotCooldown = CANNON.interval;
+    p.ammo -= 1;
+    p.cooldown = CANNON.interval;
     this.pushRobot(r, { x: -dir.x, z: -dir.z }, CANNON.recoil);
     this.events.push({
-      type: 'shot', robot: r.index, heading: r.turret, aimed,
-      from: { x: r.pos.x + dir.x * CANNON.muzzle, z: r.pos.z + dir.z * CANNON.muzzle },
+      type: 'shot', robot: r.index, heading: p.turret, aimed,
+      from: { x: base.x + dir.x * CANNON.muzzle, z: base.z + dir.z * CANNON.muzzle },
     });
-    if (r.ammo === 0) {
-      r.reload = CANNON.reload;
+    if (p.ammo === 0) {
+      p.reload = CANNON.reload;
       this.events.push({ type: 'reload', robot: r.index });
     }
   }
@@ -387,10 +440,26 @@ export class Duel {
     if (live) this.damage(r, null, 'wall', wallDamage(speed), c.point, away, speed);
   }
 
-  /** Blade angle relative to the nose: negative is the right-hand side. */
+  /** Blade angle within its own arc: from minus half to plus half of it. */
   static bladeAngle(slashTime: number): number {
     const half = (BLADE.arcDeg / 2) * DEG;
     return -half + 2 * half * clamp((slashTime - BLADE.windup) / BLADE.sweep, 0, 1);
+  }
+
+  /** The same angle measured from the nose. Side arms sweep nose to tail, so left and right mirror each other. */
+  static swingAngle(mount: Mount, slashTime: number): number {
+    const a = Duel.bladeAngle(slashTime);
+    return MOUNT_YAW[mount] + (mount === 'right' ? -a : a);
+  }
+
+  private stepParts(r: Robot, live: boolean, dt: number): void {
+    for (const p of r.parts) {
+      if (!p.intact) continue;
+      if (p.part === 'swing') this.stepSlash(r, p, live, dt);
+      else if (p.part === 'saw') this.stepSaw(r, p, live);
+      else if (p.part === 'piston') this.stepShove(r, p, live, dt);
+      else if (p.part === 'magnet') this.stepMagnet(r, p, live, dt);
+    }
   }
 
   /**
@@ -405,47 +474,142 @@ export class Duel {
     return ray?.point ?? to.pos;
   }
 
-  private stepSlash(r: Robot, live: boolean, dt: number): void {
-    if (r.slashTime < 0) return;
-    const t0 = r.slashTime;
-    r.slashTime += dt;
-    if (r.slashTime > BLADE.windup && !r.slashHit && live) {
+  private stepSlash(r: Robot, p: RobotPart, live: boolean, dt: number): void {
+    if (p.active < 0) return;
+    const t0 = p.active;
+    p.active += dt;
+    if (p.active > BLADE.windup && !p.landed && live) {
       const foe = this.robots[1 - r.index];
-      const a0 = Duel.bladeAngle(t0);
-      const a1 = Duel.bladeAngle(r.slashTime);
-      const n = Math.max(1, Math.ceil((a1 - a0) / (3 * DEG)));
+      const a0 = Duel.swingAngle(p.mount, t0);
+      const a1 = Duel.swingAngle(p.mount, p.active);
+      const n = Math.max(1, Math.ceil(Math.abs(a1 - a0) / (3 * DEG)));
+      const turn = p.mount === 'right' ? -1 : 1;
       // Sweep the wedge covered this step. First contact ends the search.
       for (let i = 0; i <= n; i++) {
         const angle = r.heading + a0 + ((a1 - a0) * i) / n;
-        const dir = forward(angle);
-        const hit = this.physics.rayHull(r.pos, dir, BLADE.reach, foe.hull);
+        const hit = this.physics.rayHull(r.pos, forward(angle), BLADE.reach, foe.hull);
         if (!hit) continue;
-        r.slashHit = true;
-        const tip = { x: Math.cos(angle), z: -Math.sin(angle) };
+        p.landed = true;
+        const tip = { x: Math.cos(angle) * turn, z: -Math.sin(angle) * turn };
         const at = foe.parts.length ? this.facingPoint(r, foe) : hit.point;
         const part = foe.partAt(hitSide(foe.pos, foe.heading, at));
         this.damage(foe, r.index, 'blade', BLADE.damage, at, tip, 0, { part });
-        this.pushRobot(foe, tip, BLADE.push * (10 / foe.rig.mass), 1.5);
+        this.pushRobot(foe, tip, BLADE.push * (10 / foe.rig.mass), 1.5 * turn);
         foe.stagger = Math.max(foe.stagger, BLADE.stagger);
         break;
       }
     }
-    if (r.slashTime >= BLADE.windup + BLADE.sweep - 1e-6) r.slashTime = -1;
+    if (p.active >= BLADE.windup + BLADE.sweep - 1e-6) p.active = -1;
   }
 
   /** Saws bite at a fixed interval while they touch, never once per rendered frame. */
-  private stepSaw(r: Robot, live: boolean, dt: number): void {
+  private stepSaw(r: Robot, p: RobotPart, live: boolean): void {
     const foe = this.robots[1 - r.index];
-    for (const p of r.parts) {
-      if (p.part !== 'saw' || !p.intact) continue;
-      p.cooldown = Math.max(0, p.cooldown - dt);
-      const c = r.sawRunning && !r.dead && live ? this.physics.partContact(r.hull, p.mount, foe.hull) : null;
-      p.biting = !!c && c.distance <= SAW.reach;
-      if (c && p.biting) this.gripWith(r, foe, dt);
-      if (!c || !p.biting || p.cooldown > SIM.dt / 2) continue;
-      p.cooldown = SAW.interval;
-      this.damage(foe, r.index, 'saw', SAW.damage, c.point, c.normal, 0, { part: foe.partAt(c.mountB) });
+    const c = r.sawRunning && !r.dead && live ? this.physics.partContact(r.hull, p.mount, foe.hull) : null;
+    p.biting = !!c && c.distance <= SAW.reach;
+    if (!c || !p.biting) return;
+    this.gripWith(r, foe, SIM.dt);
+    if (p.cooldown > SIM.dt / 2) return;
+    p.cooldown = SAW.interval;
+    this.damage(foe, r.index, 'saw', SAW.damage, c.point, c.normal, 0, { part: foe.partAt(c.mountB) });
+  }
+
+  /** One launch per press, against whatever is nearest in a narrow cone ahead. */
+  private stepShove(r: Robot, p: RobotPart, live: boolean, dt: number): void {
+    if (p.active < 0) return;
+    p.active += dt;
+    if (p.active >= SHOVE.windup && !p.landed) {
+      p.landed = true;
+      const foe = this.robots[1 - r.index];
+      let best: { distance: number; point: Vec2; mount: Mount | null } | null = null;
+      for (let i = -4; i <= 4; i++) {
+        const hit = this.physics.rayHull(r.pos, forward(r.heading + (i / 4) * SHOVE.halfArcDeg * DEG), SHOVE.reach, foe.hull);
+        if (hit && (!best || hit.distance < best.distance)) best = hit;
+      }
+      this.events.push({ type: 'shove', robot: r.index, landed: !!best });
+      if (best && live) {
+        const dx = foe.pos.x - r.pos.x;
+        const dz = foe.pos.z - r.pos.z;
+        const l = Math.hypot(dx, dz) || 1;
+        const dir = { x: dx / l, z: dz / l };
+        this.damage(foe, r.index, 'piston', SHOVE.damage, best.point, dir, 0, { part: foe.partAt(best.mount) });
+        // Set the speed rather than add to it, so a charge is turned round instead of merely slowed.
+        const speed = SHOVE.speed * clamp(11 / foe.rig.mass, 0.6, 1.25);
+        this.pushRobot(foe, dir, Math.max(0, speed - (foe.vel.x * dir.x + foe.vel.z * dir.z)));
+        this.pushRobot(r, { x: -dir.x, z: -dir.z }, SHOVE.recoil);
+        foe.boostLeft = 0;
+        foe.stagger = Math.max(foe.stagger, SHOVE.stagger);
+        foe.lastImpactAt = this.time;
+      }
     }
+    if (p.active >= SHOVE.extended) p.active = -1;
+  }
+
+  private stepMagnet(r: Robot, p: RobotPart, live: boolean, dt: number): void {
+    if (p.active < 0) return;
+    p.active += dt;
+    const foe = this.robots[1 - r.index];
+    const gap = this.gap(r);
+    if (live && !r.dead && gap <= MAGNET.range && gap > MAGNET.gap) {
+      const dir = { x: (r.pos.x - foe.pos.x) / gap, z: (r.pos.z - foe.pos.z) / gap };
+      const toward = foe.vel.x * dir.x + foe.vel.z * dir.z;
+      this.pushRobot(foe, dir, clamp(MAGNET.speed - toward, 0, MAGNET.accel * dt));
+      foe.stagger = Math.max(foe.stagger, 0.06);
+    }
+    if (p.active >= MAGNET.duration - 1e-6) p.active = -1;
+  }
+
+  private dropMine(r: Robot): void {
+    if (!r.has('mines') || r.dead || this.phase !== 'fight') return;
+    const f = forward(r.heading);
+    const back = r.rig.half.z + 0.75;
+    const pos = clampInside({ x: r.pos.x - f.x * back, z: r.pos.z - f.z * back }, 0.4);
+    const own = this.mines.filter((m) => m.owner === r.index);
+    // The oldest makes way, so the floor never fills up.
+    if (own.length >= (r.index === 0 ? MINE.max : MINE.enemyMax)) this.mines.splice(this.mines.indexOf(own[0]!), 1);
+    this.mines.push({ id: this.nextProjectile++, owner: r.index, pos, age: 0 });
+    this.events.push({ type: 'mine', at: pos });
+  }
+
+  private stepMines(live: boolean, dt: number): void {
+    this.mines = this.mines.filter((m) => {
+      m.age += dt;
+      if (m.age > MINE.life) return false;
+      const target = this.robots[1 - m.owner]!;
+      if (!live || m.age < MINE.arm || target.dead) return true;
+      // Distance from the mine to the hull's footprint.
+      const f = forward(target.heading);
+      const dx = m.pos.x - target.pos.x;
+      const dz = m.pos.z - target.pos.z;
+      const along = Math.max(0, Math.abs(dx * f.x + dz * f.z) - target.rig.half.z);
+      const across = Math.max(0, Math.abs(dx * f.z - dz * f.x) - target.rig.half.x);
+      if (Math.hypot(along, across) > MINE.radius) return true;
+      const l = Math.hypot(dx, dz) || 1;
+      const dir = { x: -dx / l, z: -dz / l };
+      this.events.push({ type: 'blast', at: m.pos });
+      this.damage(target, m.owner, 'mine', MINE.damage, m.pos, dir, 0);
+      this.pushRobot(target, dir, MINE.push * clamp(10 / target.rig.mass, 0.6, 1.3));
+      target.boostLeft = 0;
+      target.stagger = Math.max(target.stagger, MINE.stagger);
+      target.lastImpactAt = this.time;
+      return false;
+    });
+  }
+
+  /** Every fourth hit by touch jumps to the enemy once. */
+  private chargeCoil(source: Robot, target: Robot): void {
+    const coil = source.find('coil');
+    if (!coil) return;
+    coil.charge += 1;
+    if (coil.charge < COIL.every) return;
+    coil.charge = 0;
+    const dx = target.pos.x - source.pos.x;
+    const dz = target.pos.z - source.pos.z;
+    const l = Math.hypot(dx, dz) || 1;
+    if (l > COIL.range) return;
+    const to = this.facingPoint(source, target);
+    this.events.push({ type: 'arc', from: { ...source.pos }, to });
+    this.damage(target, source.index, 'arc', COIL.damage, to, { x: dx / l, z: dz / l }, 0);
   }
 
   /** Teeth drag both robots toward a shared velocity, unless one of them is boosting. */
@@ -517,6 +681,7 @@ export class Duel {
     }
     this.events.push({ type: 'hit', hit });
     if (extra.part) this.checkPart(target, extra.part);
+    if (source !== null && CONTACT_HITS.has(weapon)) this.chargeCoil(this.robots[source]!, target);
   }
 
   private checkPart(target: Robot, part: RobotPart): void {
@@ -584,7 +749,7 @@ export class Duel {
     for (const r of this.robots) {
       r.chargeLine = null;
       r.intent = 'idle';
-      r.aiming = false;
+      for (const p of r.parts) p.aiming = false;
     }
     this.result = {
       winner, by, time: this.time, hp: [this.robots[0].hp, this.robots[1].hp],
