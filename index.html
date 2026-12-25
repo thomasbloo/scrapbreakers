@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#15191c">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Scrapbreakers</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2315191c'/%3E%3Cpath d='M6 22 16 8l10 14h-6l-4-6-4 6z' fill='%23f59a0c'/%3E%3C/svg%3E">
+</head>
+<body>
+  <canvas id="stage" aria-label="Arena"></canvas>
+  <div id="surface"></div>
+
+  <div id="hud" hidden>
+    <section class="bar me">
+      <div class="who"><b id="me-name"></b><span id="me-hp"></span></div>
+      <div class="hp"><i id="me-lag"></i><i id="me-fill"></i></div>
+      <div id="me-note" class="note" aria-live="polite"></div>
+    </section>
+    <div id="clock">0:00</div>
+    <section class="bar foe">
+      <div class="who"><b id="foe-name"></b><span id="foe-hp"></span></div>
+      <div class="hp"><i id="foe-lag"></i><i id="foe-fill"></i></div>
+      <div id="intent" class="note"></div>
+    </section>
+    <button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>
+
+    <div id="arrow"><svg viewBox="0 0 40 40"><path d="M36 20 10 34l6-14-6-14z"/></svg><span></span></div>
+    <div id="floats"></div>
+    <div id="banner"></div>
+
+    <div id="stick"><div id="knob"></div></div>
+    <div id="passive"><span>Spikes</span><em>auto</em></div>
+    <div id="boost" class="ctl">
+      <svg class="arc" viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="fill" cx="50" cy="50" r="45" pathLength="100"/></svg>
+      <svg class="icon" viewBox="0 0 48 48"><path d="m10 26 14-14 14 14v8L24 20 10 34z"/><path d="m10 38 14-14 14 14v6L24 30 10 44z" opacity=".55"/></svg>
+      <label>Boost</label>
+    </div>
+    <div id="primary" class="ctl">
+      <svg class="arc" viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="fill" cx="50" cy="50" r="45" pathLength="100"/></svg>
+      <svg class="icon" viewBox="0 0 48 48"></svg>
+      <label></label>
+      <div id="pips"></div>
+      <div id="aim"></div>
+    </div>
+  </div>
+
+  <main id="menu" class="screen" hidden>
+    <header><h1>Scrapbreakers</h1><p>Pick a rig. Break the Rammer.</p></header>
+    <div id="rigs" role="radiogroup" aria-label="Rig"></div>
+    <footer>
+      <p id="hint"></p>
+      <button id="fight" class="go">Fight</button>
+    </footer>
+    <button id="open-settings" class="plain">Settings</button>
+  </main>
+
+  <section id="result" class="screen sheet" hidden>
+    <div class="card">
+      <h2 id="verdict"></h2>
+      <p id="reason"></p>
+      <dl id="figures"></dl>
+      <div class="tables"><div id="dealt"></div><div id="taken"></div></div>
+      <div class="row"><button id="rematch" class="go">Rematch</button><button id="change" class="alt">Change rig</button></div>
+    </div>
+  </section>
+
+  <section id="paused" class="screen sheet" hidden>
+    <div class="card narrow">
+      <h2>Paused</h2>
+      <p id="pause-why"></p>
+      <div class="slot"></div>
+      <div class="row"><button id="resume" class="go">Resume</button><button id="quit" class="alt">Change rig</button></div>
+    </div>
+  </section>
+
+  <section id="settings" class="screen sheet" hidden>
+    <div class="card narrow">
+      <h2>Settings</h2>
+      <div class="slot">
+        <div id="options">
+          <label><input type="checkbox" id="opt-low"><span>Low graphics<small>Turn on if the picture stutters</small></span></label>
+          <label><input type="checkbox" id="opt-motion"><span>Reduced motion<small>No camera shake, softer flashes</small></span></label>
+          <label><input type="checkbox" id="opt-diag"><span>Diagnostics<small>FPS, touches, speed, last hit</small></span></label>
+          <button id="fullscreen" class="alt">Full screen</button>
+        </div>
+      </div>
+      <p id="build"></p>
+      <div class="row"><button id="close-settings" class="go">Done</button></div>
+    </div>
+  </section>
+
+  <pre id="diag" hidden></pre>
+
+  <section id="rotate" class="screen" hidden>
+    <svg viewBox="0 0 120 120"><rect x="10" y="38" width="100" height="52" rx="9"/><path d="M38 24a34 34 0 0 1 44 0m0 0V10m0 14H68"/></svg>
+    <h2>Turn your phone sideways</h2>
+    <p id="rotate-note">Scrapbreakers is played in landscape.</p>
+    <button id="force-landscape" class="alt">Open full screen in landscape</button>
+  </section>
+
+  <section id="boot" class="screen">
+    <h1>Scrapbreakers</h1>
+    <p id="boot-text">Starting up the arena…</p>
+    <div class="load"><i></i></div>
+  </section>
+  <noscript>Scrapbreakers needs JavaScript to run.</noscript>
+  <script>
+    // Catches a script that never arrives, before any of the game code can run.
+    addEventListener('error', function (e) {
+      if (!e.target || e.target.tagName !== 'SCRIPT') return;
+      document.getElementById('boot').className += ' failed';
+      document.getElementById('boot-text').textContent = 'The game files did not load. Check your connection and reload.';
+    }, true);
+  </script>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

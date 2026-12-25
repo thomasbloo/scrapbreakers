@@ -1,0 +1,500 @@
+import {
+  ARENA, BLADE, BODY, BOOST_BUFFER, CANNON, CONTACT, MATCH, PRESS_BUFFER, RIGS, SIM, SPIKES, WALL,
+  type PlayerRigId, type RigId,
+} from '../config/tuning';
+import { RammerAI, type Controller } from './ai';
+import { idleCommand, stepDrive, type Command } from './drive';
+import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from './math';
+import { PhysicsWorld, type Contact } from './physics';
+import { Robot } from './robot';
+import {
+  bodyCheckDamage, hitSide, insideMargin, isFlank, spikeDamage, spikesBite, wallDamage, zoneScale, type HitSide,
+} from './rules';
+
+export type WeaponId = 'blade' | 'spikes' | 'cannon' | 'body' | 'wall' | 'zone';
+
+export interface HitInfo {
+  target: 0 | 1;
+  /** Who caused it. Null for walls and the overtime zone. */
+  source: 0 | 1 | null;
+  weapon: WeaponId;
+  damage: number;
+  point: Vec2;
+  /** Direction the force travels through the target. */
+  dir: Vec2;
+  side: HitSide;
+  /** Spikes that landed on a side or the rear for extra damage. */
+  flank: boolean;
+  /** Closing speed for collisions. */
+  speed: number;
+  time: number;
+}
+
+export type SimEvent =
+  | { type: 'count'; value: number }
+  | { type: 'start' }
+  | { type: 'hit'; hit: HitInfo }
+  | { type: 'thud'; point: Vec2; normal: Vec2; speed: number }
+  | { type: 'slash'; robot: 0 | 1 }
+  | { type: 'boost'; robot: 0 | 1 }
+  | { type: 'shot'; robot: 0 | 1; from: Vec2; heading: number; aimed: boolean }
+  | { type: 'shotEnd'; point: Vec2; wall: boolean }
+  | { type: 'reload'; robot: 0 | 1 }
+  | { type: 'denied'; robot: 0 | 1; reason: 'range' | 'boost' }
+  | { type: 'overtime' }
+  | { type: 'ko'; robot: 0 | 1 }
+  | { type: 'result'; result: DuelResult };
+
+export interface Projectile { id: number; owner: 0 | 1; pos: Vec2; prev: Vec2; dir: Vec2; travelled: number; aimed: boolean }
+
+export interface WeaponTally { hits: number; damage: number }
+
+export interface DuelResult {
+  winner: 0 | 1 | null;
+  by: 'knockout' | 'decision';
+  time: number;
+  hp: [number, number];
+  /** Damage received by each robot, keyed by weapon. */
+  taken: [Partial<Record<WeaponId, WeaponTally>>, Partial<Record<WeaponId, WeaponTally>>];
+  /** Hardest collision that hurt the enemy, if any. */
+  bestImpact: { damage: number; speed: number } | null;
+  /** The hit that ended it, for each destroyed robot. */
+  finalHit: [HitInfo | null, HitInfo | null];
+}
+
+export type Phase = 'countdown' | 'fight' | 'ko' | 'over';
+
+export interface DuelOptions {
+  seed?: number;
+  countdown?: number;
+  enemy?: Controller;
+  enemyRig?: RigId;
+}
+
+/** A complete, self-contained 1v1. Restarting means building a new one. */
+export class Duel {
+  phase: Phase = 'countdown';
+  /** Fight clock in seconds. */
+  time = 0;
+  countdown: number;
+  robots: [Robot, Robot];
+  projectiles: Projectile[] = [];
+  result: DuelResult | null = null;
+  lastHit: HitInfo | null = null;
+  readonly rng: () => number;
+  readonly physics = new PhysicsWorld();
+
+  private events: SimEvent[] = [];
+  private enemy: Controller;
+  private pairArmed = true;
+  private pairCooldown = 0;
+  private koTime = 0;
+  private nextProjectile = 1;
+  private zoneHit: [number, number] = [0, 0];
+  private taken: DuelResult['taken'] = [{}, {}];
+  private finalHit: DuelResult['finalHit'] = [null, null];
+  private bestImpact: DuelResult['bestImpact'] = null;
+  private overtimeAnnounced = false;
+  private disposed = false;
+
+  constructor(playerRig: PlayerRigId, options: DuelOptions = {}) {
+    this.rng = makeRng(options.seed ?? 1);
+    this.countdown = options.countdown ?? MATCH.countdown;
+    this.enemy = options.enemy ?? new RammerAI();
+    const make = (id: RigId, index: 0 | 1) => {
+      const s = index === 0 ? -1 : 1;
+      return new Robot(RIGS[id], index, this.physics.addHull(RIGS[id], s * ARENA.spawnX, 0, -s * Math.PI / 2));
+    };
+    this.robots = [make(playerRig, 0), make(options.enemyRig ?? 'rammer', 1)];
+    if (this.countdown <= 0) this.phase = 'fight';
+    else this.events.push({ type: 'count', value: Math.ceil(this.countdown) });
+  }
+
+  get player(): Robot { return this.robots[0]; }
+  get foe(): Robot { return this.robots[1]; }
+  get zone(): number { return zoneScale(this.time); }
+
+  drainEvents(): SimEvent[] {
+    const out = this.events;
+    this.events = [];
+    return out;
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.physics.dispose();
+  }
+
+  /** Advance exactly one fixed step. */
+  step(playerCommand: Command): void {
+    for (const r of this.robots) r.prev = { ...r.pos, heading: r.heading };
+    if (this.phase === 'over') return;
+    if (this.phase === 'countdown') {
+      this.stepCountdown();
+      return;
+    }
+    const dt = SIM.dt;
+    const live = this.phase === 'fight';
+    if (live) this.time += dt;
+
+    const commands: [Command, Command] = live
+      ? [{ ...playerCommand }, this.enemy.think(this, this.robots[1], this.robots[0], dt)]
+      : [idleCommand(), idleCommand()];
+
+    for (const r of this.robots) this.tickTimers(r, dt);
+    for (const r of this.robots) this.act(r, commands[r.index]);
+
+    // Contact speed is sampled here, before the solver removes it.
+    const before = this.robots.map((r) => {
+      const v = stepDrive({ ...r, vx: r.vel.x, vz: r.vel.z, boosting: r.boosting }, commands[r.index], r.rig, dt);
+      r.hull.setVelocity(v.vx, v.vz, v.omega);
+      return { x: v.vx, z: v.vz };
+    }) as [Vec2, Vec2];
+    this.physics.step();
+    for (const r of this.robots) r.readBody();
+
+    this.resolveHullContact(before, live, dt);
+    for (const r of this.robots) this.resolveWallContact(r, before[r.index], live);
+    for (const r of this.robots) this.stepSlash(r, live, dt);
+    this.stepProjectiles(live, dt);
+
+    if (live) {
+      this.stepOvertime(dt);
+      this.checkFinish();
+    } else {
+      this.koTime += dt;
+      if (this.koTime >= MATCH.koLinger) this.finish();
+    }
+  }
+
+  /** Skip the rest of the knockout animation. Ignores taps left over from the fight. */
+  skipKnockout(): void {
+    if (this.phase === 'ko' && this.koTime > 0.45) this.finish();
+  }
+
+  private finish(): void {
+    this.phase = 'over';
+    if (this.result) this.events.push({ type: 'result', result: this.result });
+  }
+
+  private stepCountdown(): void {
+    const was = Math.ceil(this.countdown - 1e-6);
+    this.countdown -= SIM.dt;
+    const now = Math.ceil(this.countdown - 1e-6);
+    if (this.countdown <= 1e-6) {
+      this.countdown = 0;
+      this.phase = 'fight';
+      this.events.push({ type: 'start' });
+    } else if (now !== was) {
+      this.events.push({ type: 'count', value: now });
+    }
+  }
+
+  private tickTimers(r: Robot, dt: number): void {
+    const down = (v: number) => Math.max(0, v - dt);
+    r.boostLeft = down(r.boostLeft);
+    r.boostCooldown = down(r.boostCooldown);
+    r.stagger = down(r.stagger);
+    r.slashCooldown = down(r.slashCooldown);
+    r.shotCooldown = down(r.shotCooldown);
+    r.attackBuffer = down(r.attackBuffer);
+    r.boostBuffer = down(r.boostBuffer);
+    r.wallCooldown = down(r.wallCooldown);
+    if (r.reload > 0) {
+      r.reload = down(r.reload);
+      if (r.reload === 0) r.ammo = CANNON.magazine;
+    }
+  }
+
+  private act(r: Robot, cmd: Command): void {
+    if (cmd.attack) r.attackBuffer = PRESS_BUFFER;
+    if (cmd.boost) {
+      r.boostBuffer = BOOST_BUFFER;
+      if (r.boostCooldown > BOOST_BUFFER) this.events.push({ type: 'denied', robot: r.index, reason: 'boost' });
+    }
+
+    if (r.boostBuffer > 0 && r.boostCooldown <= 1e-6) {
+      r.boostBuffer = 0;
+      r.boostLeft = r.rig.boost.duration;
+      r.boostCooldown = r.rig.boost.cooldown;
+      this.events.push({ type: 'boost', robot: r.index });
+    }
+
+    r.handbrake = r.rig.primary === 'handbrake' && cmd.hold;
+    cmd.hold = r.handbrake;
+
+    if (r.rig.primary === 'slash' && r.attackBuffer > 0 && r.slashCooldown <= 1e-6) {
+      r.attackBuffer = 0;
+      r.slashTime = 0;
+      r.slashHit = false;
+      r.slashCooldown = BLADE.cooldown;
+      this.events.push({ type: 'slash', robot: r.index });
+    }
+    if (r.rig.primary === 'gun') this.stepGun(r, cmd);
+  }
+
+  private stepGun(r: Robot, cmd: Command): void {
+    r.aiming = cmd.aim !== null;
+    if (cmd.aim !== null) r.turret = cmd.aim;
+    // Half a step of slack rounds the 0.32 s interval to the nearest tick.
+    if (r.shotCooldown > SIM.dt / 2 || r.reload > 0 || r.ammo <= 0) return;
+
+    if (r.attackBuffer > 0) {
+      r.attackBuffer = 0;
+      const heading = this.autoAim(r);
+      if (heading === null) {
+        this.events.push({ type: 'denied', robot: r.index, reason: 'range' });
+        return;
+      }
+      r.turret = heading;
+      this.shoot(r, false);
+    } else if (cmd.fire && cmd.aim !== null) {
+      this.shoot(r, true);
+    }
+  }
+
+  /** Heading to the enemy if it is in range with a clear line, else null. */
+  autoAim(r: Robot): number | null {
+    const foe = this.robots[1 - r.index];
+    const dx = foe.pos.x - r.pos.x;
+    const dz = foe.pos.z - r.pos.z;
+    const dist = Math.hypot(dx, dz);
+    if (foe.dead || dist > CANNON.range + 0.01) return null;
+    if (dist > 1e-3 && this.physics.rayWall(r.pos, { x: dx / dist, z: dz / dist }, dist)) return null;
+    return headingOf(dx, dz);
+  }
+
+  private shoot(r: Robot, aimed: boolean): void {
+    const dir = forward(r.turret);
+    // Start the sweep at the turret centre so point-blank targets are not skipped.
+    this.projectiles.push({
+      id: this.nextProjectile++, owner: r.index, pos: { ...r.pos }, prev: { ...r.pos }, dir, travelled: 0, aimed,
+    });
+    r.ammo -= 1;
+    r.shotCooldown = CANNON.interval;
+    this.pushRobot(r, { x: -dir.x, z: -dir.z }, CANNON.recoil);
+    this.events.push({
+      type: 'shot', robot: r.index, heading: r.turret, aimed,
+      from: { x: r.pos.x + dir.x * CANNON.muzzle, z: r.pos.z + dir.z * CANNON.muzzle },
+    });
+    if (r.ammo === 0) {
+      r.reload = CANNON.reload;
+      this.events.push({ type: 'reload', robot: r.index });
+    }
+  }
+
+  private pushRobot(r: Robot, dir: Vec2, speed: number, spin = 0): void {
+    r.vel = { x: r.vel.x + dir.x * speed, z: r.vel.z + dir.z * speed };
+    r.omega += spin;
+    r.hull.setVelocity(r.vel.x, r.vel.z, r.omega);
+  }
+
+  private resolveHullContact(before: [Vec2, Vec2], live: boolean, dt: number): void {
+    this.pairCooldown = Math.max(0, this.pairCooldown - dt);
+    const [a, b] = this.robots;
+    const c = this.physics.hullContact(a.hull, b.hull);
+    if (!c) {
+      this.pairArmed = true;
+      return;
+    }
+    if (c.distance > CONTACT.touch || !this.pairArmed) return;
+    this.pairArmed = false;
+    if (this.pairCooldown > 0 || !live) return;
+
+    const n = c.normal; // from a to b
+    const closing = (before[0].x - before[1].x) * n.x + (before[0].z - before[1].z) * n.z;
+    if (closing < BODY.minClosing) return;
+    this.pairCooldown = BODY.pairCooldown;
+
+    const bite: [boolean, boolean] = [this.bites(a, b, c, 1), this.bites(b, a, c, -1)];
+    for (const r of this.robots) {
+      r.lastImpactAt = this.time;
+      r.boostLeft = 0;
+      r.stagger = Math.max(r.stagger, BODY.stagger);
+    }
+    for (const target of this.robots) {
+      const source = this.robots[1 - target.index];
+      const s = target.index === 1 ? 1 : -1;
+      const dir = { x: n.x * s, z: n.z * s };
+      const spiked = bite[source.index];
+      const flank = spiked && isFlank(target.heading, { x: -dir.x, z: -dir.z });
+      const scale = source.rig.spikeScale[flank ? 'flank' : 'front'];
+      const bonus = spiked ? Math.round(spikeDamage(closing) * scale) : 0;
+      const damage = bodyCheckDamage(closing, target.rig.mass, source.rig.mass) + bonus;
+      this.damage(target, source.index, spiked ? 'spikes' : 'body', damage, c.point, dir, closing, flank && scale > 1);
+      if (spiked) {
+        this.pushRobot(target, dir, SPIKES.shove * clamp(source.rig.mass / target.rig.mass, 0.6, 1.6));
+        target.stagger = SPIKES.stagger;
+      }
+    }
+  }
+
+  private bites(self: Robot, foe: Robot, c: Contact, sign: 1 | -1): boolean {
+    return self.rig.spikes && !self.dead && spikesBite(
+      self.heading,
+      { x: foe.pos.x - self.pos.x, z: foe.pos.z - self.pos.z },
+      { x: c.normal.x * sign, z: c.normal.z * sign },
+    );
+  }
+
+  private resolveWallContact(r: Robot, before: Vec2, live: boolean): void {
+    const c = this.physics.wallContact(r.hull);
+    if (!c) {
+      r.wall = null;
+      r.wallArmed = true;
+      return;
+    }
+    r.wall = c.distance <= CONTACT.release ? { x: -c.normal.x, z: -c.normal.z } : null;
+    if (c.distance > CONTACT.touch || !r.wallArmed) return;
+    r.wallArmed = false;
+    if (r.wallCooldown > 0) return;
+    const speed = before.x * c.normal.x + before.z * c.normal.z;
+    if (speed < 2.5) return;
+    r.wallCooldown = WALL.cooldown;
+    const away = { x: -c.normal.x, z: -c.normal.z };
+    this.events.push({ type: 'thud', point: c.point, normal: away, speed });
+    if (speed <= WALL.minSpeed) return;
+    r.lastImpactAt = this.time;
+    r.boostLeft = 0;
+    r.stagger = Math.max(r.stagger, WALL.stagger);
+    if (live) this.damage(r, null, 'wall', wallDamage(speed), c.point, away, speed);
+  }
+
+  /** Blade angle relative to the nose: negative is the right-hand side. */
+  static bladeAngle(slashTime: number): number {
+    const half = (BLADE.arcDeg / 2) * DEG;
+    return -half + 2 * half * clamp((slashTime - BLADE.windup) / BLADE.sweep, 0, 1);
+  }
+
+  private stepSlash(r: Robot, live: boolean, dt: number): void {
+    if (r.slashTime < 0) return;
+    const t0 = r.slashTime;
+    r.slashTime += dt;
+    if (r.slashTime > BLADE.windup && !r.slashHit && live) {
+      const foe = this.robots[1 - r.index];
+      const a0 = Duel.bladeAngle(t0);
+      const a1 = Duel.bladeAngle(r.slashTime);
+      const n = Math.max(1, Math.ceil((a1 - a0) / (3 * DEG)));
+      // Sweep the wedge covered this step. First contact ends the search.
+      for (let i = 0; i <= n; i++) {
+        const angle = r.heading + a0 + ((a1 - a0) * i) / n;
+        const dir = forward(angle);
+        const hit = this.physics.rayHull(r.pos, dir, BLADE.reach, foe.hull);
+        if (!hit) continue;
+        r.slashHit = true;
+        const tip = { x: Math.cos(angle), z: -Math.sin(angle) };
+        this.damage(foe, r.index, 'blade', BLADE.damage, hit.point, tip, 0);
+        this.pushRobot(foe, tip, BLADE.push * (10 / foe.rig.mass), 1.5);
+        foe.stagger = Math.max(foe.stagger, BLADE.stagger);
+        break;
+      }
+    }
+    if (r.slashTime >= BLADE.windup + BLADE.sweep - 1e-6) r.slashTime = -1;
+  }
+
+  private stepProjectiles(live: boolean, dt: number): void {
+    this.projectiles = this.projectiles.filter((p) => {
+      p.prev = { ...p.pos };
+      const step = Math.min(CANNON.speed * dt, CANNON.range - p.travelled);
+      const target = this.robots[1 - p.owner];
+      const wall = this.physics.rayWall(p.pos, p.dir, step);
+      const hull = this.physics.rayHull(p.pos, p.dir, step, target.hull);
+      if (hull && (!wall || hull.distance <= wall.distance)) {
+        if (live) {
+          this.damage(target, p.owner, 'cannon', p.aimed ? CANNON.damage : CANNON.tapDamage, hull.point, p.dir, 0);
+          this.pushRobot(target, p.dir, CANNON.push);
+        }
+        this.events.push({ type: 'shotEnd', point: hull.point, wall: false });
+        return false;
+      }
+      if (wall) {
+        this.events.push({ type: 'shotEnd', point: wall.point, wall: true });
+        return false;
+      }
+      p.pos = { x: p.pos.x + p.dir.x * step, z: p.pos.z + p.dir.z * step };
+      p.travelled += step;
+      return p.travelled < CANNON.range - 1e-6;
+    });
+  }
+
+  private stepOvertime(dt: number): void {
+    if (this.time < MATCH.overtime) return;
+    if (!this.overtimeAnnounced) {
+      this.overtimeAnnounced = true;
+      this.events.push({ type: 'overtime' });
+    }
+    const scale = this.zone;
+    for (const r of this.robots) {
+      r.outside = scale < 1 && insideMargin(r.pos, scale) < 0;
+      if (!r.outside) continue;
+      const amount = MATCH.zoneDps * dt;
+      this.zoneHit[r.index] += amount;
+      const len = Math.hypot(r.pos.x, r.pos.z) || 1;
+      const hit = this.applyDamage(r, null, 'zone', amount, r.pos, { x: -r.pos.x / len, z: -r.pos.z / len }, 0);
+      // Report in whole-HP ticks so feedback stays readable.
+      if (this.zoneHit[r.index] >= 4) {
+        this.events.push({ type: 'hit', hit: { ...hit, damage: this.zoneHit[r.index] } });
+        this.zoneHit[r.index] = 0;
+      }
+    }
+  }
+
+  private damage(
+    target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number, flank = false,
+  ): void {
+    if (amount <= 0) return;
+    const hit = this.applyDamage(target, source, weapon, amount, point, dir, speed, flank);
+    if (target.index === 1 && speed > 0 && (!this.bestImpact || amount > this.bestImpact.damage)) {
+      if (source === 0) this.bestImpact = { damage: amount, speed };
+    }
+    this.events.push({ type: 'hit', hit });
+  }
+
+  private applyDamage(
+    target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number, flank = false,
+  ): HitInfo {
+    const hit: HitInfo = {
+      target: target.index, source, weapon, damage: amount, point, dir, speed, flank, time: this.time,
+      side: hitSide(target.pos, target.heading, point),
+    };
+    const tally = (this.taken[target.index][weapon] ??= { hits: 0, damage: 0 });
+    tally.hits += 1;
+    tally.damage += amount;
+    if (target.hp > 0 && target.hp - amount <= 1e-6) this.finalHit[target.index] = hit;
+    target.hp = target.hp - amount <= 1e-6 ? 0 : target.hp - amount;
+    this.lastHit = hit;
+    return hit;
+  }
+
+  /** Runs once per step after all damage, so mutual destruction is a draw. */
+  private checkFinish(): void {
+    const [a, b] = this.robots;
+    if (a.dead || b.dead) {
+      this.conclude(a.dead && b.dead ? null : a.dead ? 1 : 0, 'knockout');
+      for (const r of this.robots) if (r.dead) this.events.push({ type: 'ko', robot: r.index });
+    } else if (this.time >= MATCH.end - 1e-6) {
+      const diff = a.hp / a.rig.hp - b.hp / b.rig.hp;
+      this.conclude(Math.abs(diff) < 1e-4 ? null : diff > 0 ? 0 : 1, 'decision');
+    }
+  }
+
+  private conclude(winner: 0 | 1 | null, by: DuelResult['by']): void {
+    this.phase = 'ko';
+    this.koTime = 0;
+    for (const r of this.robots) {
+      r.chargeLine = null;
+      r.intent = 'idle';
+      r.aiming = false;
+    }
+    this.result = {
+      winner, by, time: this.time, hp: [this.robots[0].hp, this.robots[1].hp],
+      taken: this.taken, bestImpact: this.bestImpact, finalHit: this.finalHit,
+    };
+  }
+
+  /** Relative bearing from one robot to another, 0 means dead ahead. */
+  static bearing(from: Robot, to: Vec2): number {
+    return wrapAngle(headingOf(to.x - from.pos.x, to.z - from.pos.z) - from.heading);
+  }
+}

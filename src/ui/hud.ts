@@ -1,0 +1,242 @@
+import { BLADE, CANNON, MATCH, type RigDef } from '../config/tuning';
+import type { TouchController } from '../input/touch';
+import type { View } from '../render/view';
+import type { Duel, HitInfo, SimEvent, WeaponId } from '../sim/duel';
+import { clamp } from '../sim/math';
+import type { Intent } from '../sim/robot';
+
+export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+export const WEAPON_NAMES: Record<WeaponId, string> = {
+  blade: 'Blade', spikes: 'Front spikes', cannon: 'Cannon', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
+};
+
+const ICONS: Record<string, string> = {
+  slash: '<path d="M8 40c-3-14 6-31 32-34-9 5-19 13-24 24l8 3z"/>',
+  handbrake: '<path fill-rule="evenodd" d="M24 5a19 19 0 1 0 0 38 19 19 0 0 0 0-38m0 6a13 13 0 1 1 0 26 13 13 0 0 1 0-26"/><path d="M21 15h6v12h-6zm0 14h6v5h-6z"/>',
+  gun: '<path d="M21 3h6v11h-6zm0 31h6v11h-6zM3 21h11v6H3zm31 0h11v6H34z"/><circle cx="24" cy="24" r="4" style="fill:inherit;stroke:none"/>',
+};
+const LABELS: Record<string, string> = { slash: 'Slash', handbrake: 'Brake', gun: 'Gun' };
+
+const INTENTS: Record<Intent, [text: string, cls: string]> = {
+  idle: ['', ''], approach: ['Closing in', ''], lineup: ['Lining up', ''], reposition: ['Backing off', ''],
+  telegraph: ['Aiming a charge', 'warn'], locked: ['Locked on, move!', 'danger'], charge: ['Charging', 'danger'],
+  recover: ['Stalled, hit it!', 'open'],
+};
+
+/** Write to the DOM only when something changed. */
+class Cached {
+  private seen = new Map<string, string>();
+  set(key: string, value: string, apply: (v: string) => void): void {
+    if (this.seen.get(key) === value) return;
+    this.seen.set(key, value);
+    apply(value);
+  }
+  reset(): void { this.seen.clear(); }
+}
+
+export class Hud {
+  private root = $('hud');
+  private primary = $('primary');
+  private boost = $('boost');
+  private stick = $('stick');
+  private knob = $('knob');
+  private arrow = $('arrow');
+  private banner = $('banner');
+  private passive = $('passive');
+  private cache = new Cached();
+  private floats: HTMLElement[] = [];
+  private nextFloat = 0;
+  private noteLeft = 0;
+  private noteDamage = 0;
+  private bannerLeft = 0;
+
+  constructor() {
+    const holder = $('floats');
+    for (let i = 0; i < 14; i++) {
+      const el = document.createElement('div');
+      el.className = 'float';
+      holder.append(el);
+      this.floats.push(el);
+    }
+    $('pips').innerHTML = '<i></i>'.repeat(CANNON.magazine);
+  }
+
+  start(duel: Duel): void {
+    this.cache.reset();
+    const rig: RigDef = duel.player.rig;
+    $('me-name').textContent = rig.name;
+    $('foe-name').textContent = duel.foe.rig.name;
+    this.primary.querySelector('.icon')!.innerHTML = ICONS[rig.primary] ?? '';
+    this.primary.querySelector('label')!.textContent = LABELS[rig.primary] ?? '';
+    this.passive.hidden = !rig.spikes;
+    $('pips').hidden = rig.primary !== 'gun';
+    $('me-note').textContent = '';
+    this.noteLeft = this.noteDamage = this.bannerLeft = 0;
+    this.banner.innerHTML = '';
+    for (const f of this.floats) f.classList.remove('pop');
+    this.root.hidden = false;
+  }
+
+  hide(): void { this.root.hidden = true; }
+
+  handle(events: SimEvent[], duel: Duel, view: View): void {
+    for (const e of events) {
+      if (e.type === 'count') this.say(String(e.value), '', 1.1);
+      else if (e.type === 'start') this.say('Fight!', '', 0.7);
+      else if (e.type === 'overtime') this.say('Overtime', 'Get to the middle. The ring is closing.', 2.8);
+      else if (e.type === 'ko') this.say('Knockout', '', 2);
+      else if (e.type === 'result' && e.result.by === 'decision') this.say('Time', '', 1);
+      else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
+      else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, 'Out of range', 'info', 17);
+      else if (e.type === 'hit') this.hit(e.hit, view);
+    }
+  }
+
+  /** Shake a button that was pressed while recharging, so the press is not a mystery. */
+  private refuse(el: HTMLElement): void {
+    el.classList.remove('refused');
+    void el.offsetWidth;
+    el.classList.add('refused');
+  }
+
+  private hit(h: HitInfo, view: View): void {
+    const size = clamp(17 + h.damage * 0.45, 17, 34);
+    this.float(view, h.point.x, h.point.z, `${Math.round(h.damage)}${h.flank ? ' flank!' : ''}`, h.target === 1 ? 'mine' : 'hurt', size);
+    // A scrape right after a big hit must not hide what really hurt.
+    if (h.target === 0 && (h.damage >= this.noteDamage || this.noteLeft < 0.9)) {
+      this.noteDamage = h.damage;
+      const where = h.weapon === 'zone' ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
+      $('me-note').textContent = `−${Math.round(h.damage)} ${WEAPON_NAMES[h.weapon]}${where}`;
+      this.noteLeft = 1.8;
+    }
+  }
+
+  private float(view: View, x: number, z: number, text: string, cls: string, size: number): void {
+    const el = this.floats[this.nextFloat]!;
+    this.nextFloat = (this.nextFloat + 1) % this.floats.length;
+    const p = view.project(x, 1.8, z);
+    el.className = `float ${cls}`;
+    el.textContent = text;
+    el.style.fontSize = `${size}px`;
+    el.style.transform = `translate(${p.x + (Math.random() - 0.5) * 24}px, ${p.y}px) translate(-50%, -100%)`;
+    void el.offsetWidth; // restart the animation
+    el.classList.add('pop');
+  }
+
+  private say(text: string, sub: string, seconds: number): void {
+    this.banner.innerHTML = `<span class="beat">${text}</span>${sub ? `<small>${sub}</small>` : ''}`;
+    this.bannerLeft = seconds;
+  }
+
+  update(duel: Duel, view: View, touch: TouchController, size: { w: number; h: number }, dt: number): void {
+    const c = this.cache;
+    const p = duel.player;
+    const foe = duel.foe;
+
+    if (this.noteLeft > 0 && (this.noteLeft -= dt) <= 0) {
+      this.noteDamage = 0;
+      $('me-note').textContent = '';
+    }
+    if (this.bannerLeft > 0 && (this.bannerLeft -= dt) <= 0) this.banner.innerHTML = '';
+
+    for (const [key, r] of [['me', p], ['foe', foe]] as const) {
+      const f = clamp(r.hp / r.rig.hp, 0, 1);
+      c.set(key, f.toFixed(3), (v) => {
+        $(`${key}-fill`).style.transform = $(`${key}-lag`).style.transform = `scaleX(${v})`;
+        $(`${key}-hp`).textContent = `${Math.ceil(r.hp)}`;
+      });
+    }
+    c.set('low', String(p.hp / p.rig.hp < 0.3), (v) => this.root.classList.toggle('low', v === 'true'));
+
+    const t = Math.floor(duel.time + 1e-6);
+    c.set('clock', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, (v) => {
+      $('clock').textContent = v;
+      $('clock').classList.toggle('over', duel.time >= MATCH.overtime);
+    });
+    c.set('intent', duel.phase === 'fight' ? foe.intent : 'idle', (v) => {
+      const [text, cls] = INTENTS[v as Intent];
+      $('intent').innerHTML = text ? `<span class="${cls}"><b>${text}</b></span>` : '';
+    });
+
+    this.control(this.boost, 'boost', 1 - p.boostCooldown / p.rig.boost.cooldown, p.boostCooldown <= 0, touch.boostDown);
+    let fill = 1;
+    if (p.rig.primary === 'slash') fill = 1 - p.slashCooldown / BLADE.cooldown;
+    if (p.rig.primary === 'gun') fill = p.reload > 0 ? 1 - p.reload / CANNON.reload : 1;
+    this.control(this.primary, 'primary', fill, fill >= 1, p.handbrake || touch.primaryDown);
+    if (p.rig.primary === 'gun') {
+      c.set('ammo', String(p.ammo), () => {
+        [...$('pips').children].forEach((el, i) => el.classList.toggle('out', i >= p.ammo));
+      });
+    }
+    if (p.rig.spikes) {
+      const f = { x: Math.sin(p.heading), z: Math.cos(p.heading) };
+      const live = p.vel.x * f.x + p.vel.z * f.z > 3.5;
+      c.set('spikes', String(live), (v) => this.passive.classList.toggle('live', v === 'true'));
+    }
+
+    this.placeStick(touch, size);
+    this.placeAim(touch);
+    this.placeArrow(duel, view, size);
+  }
+
+  private control(el: HTMLElement, key: string, fill: number, ready: boolean, down: boolean): void {
+    this.cache.set(key, `${clamp(fill, 0, 1).toFixed(2)}|${ready}|${down}`, () => {
+      el.classList.toggle('ready', ready);
+      el.classList.toggle('wait', !ready);
+      el.classList.toggle('down', down);
+      (el.querySelector('.fill') as SVGCircleElement).style.strokeDashoffset = String(100 - clamp(fill, 0, 1) * 100);
+    });
+  }
+
+  private placeStick(touch: TouchController, size: { w: number; h: number }): void {
+    const s = touch.stick;
+    const inset = touch.layout.inset;
+    const x = s ? s.baseX : inset.left + 92;
+    const y = s ? s.baseY : size.h - inset.bottom - 84;
+    let kx = 0;
+    let ky = 0;
+    if (s) {
+      const dx = s.x - s.baseX;
+      const dy = s.y - s.baseY;
+      const k = Math.min(1, 50 / (Math.hypot(dx, dy) || 1));
+      kx = dx * k;
+      ky = dy * k;
+    }
+    this.cache.set('stick', `${x | 0},${y | 0},${kx | 0},${ky | 0},${!!s}`, () => {
+      this.stick.style.transform = `translate(${x}px, ${y}px)`;
+      this.knob.style.transform = `translate(${kx}px, ${ky}px)`;
+      this.stick.classList.toggle('idle', !s);
+    });
+  }
+
+  private placeAim(touch: TouchController): void {
+    const a = touch.kind === 'gun' ? touch.aimOffset : null;
+    this.cache.set('aim', a ? `${a.x | 0},${a.y | 0}` : '', () => {
+      const el = $('aim');
+      el.style.opacity = a ? '0.9' : '0';
+      if (!a) return;
+      const k = Math.min(1, 46 / (Math.hypot(a.x, a.y) || 1));
+      el.style.transform = `translate(${a.x * k}px, ${a.y * k}px)`;
+    });
+  }
+
+  private placeArrow(duel: Duel, view: View, size: { w: number; h: number }): void {
+    const foe = duel.foe;
+    const at = view.project(foe.pos.x, 0.6, foe.pos.z);
+    const margin = 14;
+    const off = !foe.dead && (at.x < margin || at.x > size.w - margin || at.y < margin || at.y > size.h - margin);
+    this.cache.set('arrowOn', String(off), (v) => { this.arrow.style.display = v === 'true' ? 'block' : 'none'; });
+    if (!off) return;
+    // Slide along the screen edge, clear of the bars above and buttons below.
+    const cx = size.w / 2;
+    const cy = size.h / 2;
+    const angle = Math.atan2(at.y - cy, at.x - cx);
+    const x = clamp(at.x, 34, size.w - 34);
+    const y = clamp(at.y, 92, size.h - 130);
+    const gap = Math.hypot(foe.pos.x - duel.player.pos.x, foe.pos.z - duel.player.pos.z);
+    this.arrow.style.transform = `translate(${x}px, ${y}px)`;
+    (this.arrow.firstElementChild as SVGElement).style.transform = `rotate(${angle}rad)`;
+    this.cache.set('arrowGap', `${Math.round(gap)}m`, (v) => { this.arrow.lastElementChild!.textContent = v; });
+  }
+}
