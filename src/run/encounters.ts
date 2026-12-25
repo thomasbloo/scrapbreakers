@@ -1,0 +1,109 @@
+import type { ArenaId } from '../config/arenas';
+import { ENEMY_LOADOUTS, PARTS, type Fitting } from '../config/parts';
+import { HAZARD_ARENAS, RUN, THREAT, type Tier } from '../config/run';
+import { RIGS, type EnemyId } from '../config/tuning';
+import type { EnemySpec } from '../sim/duel';
+import { makeRng } from '../sim/math';
+
+export interface Encounter {
+  foes: { id: EnemyId; parts: Fitting[] }[];
+  /** Everyone fights everyone. */
+  freeForAll: boolean;
+  arena: ArenaId;
+  tier: Tier;
+}
+
+type Rng = () => number;
+const pick = <T>(rng: Rng, list: readonly T[]): T => list[Math.floor(rng() * list.length)]!;
+
+/** A separate stream for each decision, so one choice never disturbs another. */
+export const stream = (seed: number, fight: number, topic: number): Rng =>
+  makeRng((seed ^ Math.imul(fight, 0x9e3779b1) ^ Math.imul(topic, 0x85ebca6b)) >>> 0);
+
+function meet(rng: Rng, ids: EnemyId[], tier: Tier, arena: ArenaId, freeForAll = false): Encounter {
+  const alone = ids.length === 1;
+  return {
+    tier, arena, freeForAll,
+    foes: ids.map((id, i) => {
+      // Two drones should not be twins.
+      const options = ENEMY_LOADOUTS[id];
+      const twin = ids.slice(0, i).filter((x) => x === id).length;
+      const kit = id === 'drone' ? options[twin % options.length]! : pick(rng, options);
+      // In a group each machine shows one target, so the floor stays readable.
+      return { id, parts: alone || id === 'harvester' ? kit : kit.slice(0, 1) };
+    }),
+  };
+}
+
+/** The choices on the road to a given fight. The same seed always deals the same ones. */
+export function encountersFor(seed: number, fight: number): Encounter[] {
+  const rng = stream(seed, fight, 1);
+  const arenas = [...HAZARD_ARENAS].sort(() => rng() - 0.5);
+  const [a, b] = arenas as [ArenaId, ArenaId];
+  switch (fight) {
+    case 1: return [meet(rng, ['rammer'], 'standard', 'yard')];
+    case 2: return [meet(rng, ['sidewinder'], 'standard', a), meet(rng, ['marksman'], 'standard', b === 'containers' || a === 'containers' ? 'yard' : 'containers')];
+    case 3: return [meet(rng, ['drone', 'drone'], 'standard', a), meet(rng, ['mauler'], 'elite', b)];
+    case 4: return [meet(rng, ['bruiser'], 'standard', 'pit')];
+    case 5: return [
+      meet(rng, pick(rng, [['rammer', 'sidewinder'], ['rammer', 'marksman'], ['sidewinder', 'bruiser']] as EnemyId[][]), 'standard', a, true),
+      meet(rng, ['bulwark'], 'elite', b),
+    ];
+    case RUN.boss: return [meet(rng, ['harvester'], 'boss', 'containers')];
+    default: return endless(rng, fight, [a, b]);
+  }
+}
+
+function endless(rng: Rng, fight: number, [a, b]: [ArenaId, ArenaId]): Encounter[] {
+  const past = fight - RUN.boss;
+  if (fight % RUN.championEvery === 0) {
+    const guard: EnemyId[] = past < 6 ? ['drone'] : past < 12 ? [pick(rng, ['marksman', 'sidewinder'])] : ['marksman', 'drone'];
+    return [meet(rng, ['harvester', ...guard], 'boss', pick(rng, ['containers', 'depot']))];
+  }
+  const budget = Math.min(9, 4 + Math.floor(past / 2));
+  const team = (): EnemyId[] => {
+    const out: EnemyId[] = [];
+    let left = budget;
+    while (out.length < RUN.maxFoes && left > 0) {
+      // One of each heavy at most, and never more than two of a kind.
+      const pool = (Object.keys(THREAT) as EnemyId[]).filter((id) => id !== 'harvester' && THREAT[id] <= left
+        && out.filter((x) => x === id).length < (THREAT[id] > 2 ? 1 : 2));
+      if (!pool.length) break;
+      const id = pick(rng, pool);
+      out.push(id);
+      left -= THREAT[id];
+    }
+    return out;
+  };
+  const gang = team();
+  const rivals = team();
+  while (rivals.length < 2) rivals.push('drone');
+  const worth = (ids: EnemyId[]) => ids.reduce((s, id) => s + THREAT[id], 0);
+  const tier = (ids: EnemyId[]): Tier => (worth(ids) >= 7 || ids.some((id) => THREAT[id] >= 4) ? 'elite' : 'standard');
+  const pit = rng() < 0.3 && gang.length < 3;
+  return [meet(rng, gang, tier(gang), pit ? 'pit' : a), meet(rng, rivals, 'standard', b, true)];
+}
+
+/** The opponents as the duel wants them. */
+export function specsFor(e: Encounter, fight: number): EnemySpec[] {
+  const climb = 1 + Math.max(0, fight - RUN.hpFrom) * RUN.hpStep;
+  const group = e.foes.length > 1;
+  return e.foes.map((f) => ({
+    id: f.id, parts: f.parts,
+    hp: Math.round(RUN.hp[f.id] * climb * (group && f.id !== 'drone' && f.id !== 'harvester' ? RUN.groupHp : 1)),
+  }));
+}
+
+/** "Rammer and Marksman", "Two drones", "Three-way: ...". */
+export function encounterName(e: Encounter): string {
+  const count = new Map<EnemyId, number>();
+  for (const f of e.foes) count.set(f.id, (count.get(f.id) ?? 0) + 1);
+  const words = [...count].map(([id, n]) => (n === 1 ? RIGS[id].name : `${n === 2 ? 'Two' : 'Three'} ${id === 'marksman' ? 'marksmen' : `${RIGS[id].name.toLowerCase()}s`}`));
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]!;
+}
+
+/** Equipment worth looking at before a fight, without repeats. */
+export function gearOf(e: Encounter): string {
+  const parts = new Set(e.foes.flatMap((f) => f.parts.map((p) => p.part)).filter((p) => p !== 'drum'));
+  return [...parts].map((p) => PARTS[p].name.toLowerCase()).join(', ');
+}

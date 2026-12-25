@@ -1,9 +1,11 @@
-// Equipment, mounts and the trial. Units as in tuning.ts.
-import { RIGS, type PlayerRigId, type PrimaryKind, type RigDef } from './tuning';
+// Equipment and mounts. Units as in tuning.ts.
+import { RIGS, type EnemyId, type PlayerRigId, type PrimaryKind, type RigDef } from './tuning';
 
 export type Mount = 'front' | 'left' | 'right' | 'roof' | 'rear';
 export const MOUNTS: Mount[] = ['front', 'left', 'right', 'roof', 'rear'];
-export type PartId = 'spikes' | 'swing' | 'saw' | 'cannon' | 'piston' | 'magnet' | 'mines' | 'plate' | 'coil' | 'afterburner';
+export type PartId = 'spikes' | 'swing' | 'saw' | 'cannon' | 'piston' | 'magnet' | 'mines' | 'plate' | 'coil' | 'afterburner'
+  /** Boss machinery. Never on a player's rig. */
+  | 'motor' | 'drum';
 
 export interface PartDef {
   id: PartId;
@@ -21,6 +23,10 @@ export interface PartDef {
   size: { half: number; depth: number };
   /** Sticks out far enough to collide. Roof parts and the folded arm do not. */
   solid: boolean;
+  /** What a surviving one is worth as salvage, when that is not simply itself. */
+  loot?: PartId | null;
+  /** Overrides the usual durability. */
+  durability?: number;
 }
 
 const SIDES: Mount[] = ['left', 'right'];
@@ -79,8 +85,18 @@ export const PARTS: Record<PartId, PartDef> = {
     effect: 'Always on. Every boost lasts half as long again.',
     size: { half: 0.42, depth: 0.36 }, solid: true,
   },
+  motor: {
+    id: 'motor', name: 'Intake motor', mounts: [], mass: 0, power: 0, action: null, price: 0,
+    effect: 'Drives the Harvester. A surviving one makes a magnet.',
+    size: { half: 0.6, depth: 0.42 }, solid: true, loot: 'magnet', durability: 45,
+  },
+  drum: {
+    id: 'drum', name: 'Crushing drum', mounts: [], mass: 0, power: 0, action: null, price: 0,
+    effect: '', size: { half: 1.1, depth: 0.5 }, solid: true, loot: null, durability: Infinity,
+  },
 };
-export const PART_IDS = Object.keys(PARTS) as PartId[];
+/** Everything a player can own. */
+export const PART_IDS = (Object.keys(PARTS) as PartId[]).filter((p) => PARTS[p].mounts.length > 0);
 
 export const PART_RULES = {
   durability: 30,
@@ -141,7 +157,7 @@ export function actionsOf(rig: RigDef, fittings: Fitting[]): { kind: PrimaryKind
 
 export const resale = (part: PartId): number => Math.floor(PARTS[part].price * PART_RULES.resale);
 
-export type EnemyId = 'rammer' | 'sidewinder' | 'mauler';
+export type { EnemyId };
 
 /** Breakable gear each enemy may turn up with. Two at most, so targets stay readable. */
 export const ENEMY_LOADOUTS: Record<EnemyId, Fitting[][]> = {
@@ -153,9 +169,26 @@ export const ENEMY_LOADOUTS: Record<EnemyId, Fitting[][]> = {
     [{ part: 'saw', mount: 'right' }, { part: 'plate', mount: 'front' }],
     [{ part: 'saw', mount: 'right' }, { part: 'mines', mount: 'rear' }],
   ],
-  // The last fight has no salvage after it, so a mine rack there would only add risk.
   mauler: [
     [{ part: 'spikes', mount: 'front' }, { part: 'afterburner', mount: 'rear' }],
+  ],
+  marksman: [
+    [{ part: 'cannon', mount: 'left' }, { part: 'plate', mount: 'front' }],
+    [{ part: 'cannon', mount: 'left' }, { part: 'mines', mount: 'rear' }],
+  ],
+  drone: [
+    [{ part: 'spikes', mount: 'front' }],
+    [{ part: 'saw', mount: 'right' }],
+  ],
+  bruiser: [
+    [{ part: 'piston', mount: 'front' }, { part: 'plate', mount: 'rear' }],
+    [{ part: 'piston', mount: 'front' }, { part: 'mines', mount: 'rear' }],
+  ],
+  bulwark: [
+    [{ part: 'piston', mount: 'front' }, { part: 'afterburner', mount: 'rear' }],
+  ],
+  harvester: [
+    [{ part: 'motor', mount: 'left' }, { part: 'motor', mount: 'right' }, { part: 'drum', mount: 'front' }],
   ],
 };
 
@@ -168,28 +201,22 @@ export function strip(rig: RigDef, part: PartId): RigDef {
   return rig;
 }
 
-export const TRIAL = {
-  fights: ['rammer', 'sidewinder', 'mauler'] as EnemyId[],
-  /** The trial opener is softer than the single-duel Rammer: three fights share one hull. */
-  hp: { rammer: 180, sidewinder: 170, mauler: 260 } as Record<EnemyId, number>,
-  healOnWin: 0.15,
-  repair: 0.25,
-  scrap: 12,
-  /** One of these waits in storage at the start, since no trial enemy carries them yet. */
-  crate: ['swing', 'cannon', 'piston', 'magnet', 'coil'] as PartId[],
-};
-
 /** Which salvage to suggest first, by rig. */
 export const PREFERENCE: Record<PlayerRigId, PartId[]> = {
-  gladiator: ['saw', 'spikes', 'afterburner', 'mines', 'plate'],
-  juggernaut: ['saw', 'afterburner', 'mines', 'plate', 'spikes'],
-  gunner: ['afterburner', 'mines', 'saw', 'spikes', 'plate'],
+  gladiator: ['saw', 'cannon', 'piston', 'spikes', 'magnet', 'afterburner', 'mines', 'coil', 'plate', 'swing'],
+  juggernaut: ['saw', 'cannon', 'swing', 'afterburner', 'mines', 'magnet', 'coil', 'plate', 'spikes', 'piston'],
+  gunner: ['cannon', 'afterburner', 'piston', 'mines', 'coil', 'saw', 'magnet', 'spikes', 'swing', 'plate'],
 };
 
 export const INTRO: Record<EnemyId, string> = {
   rammer: 'Charges in a straight line. Its rear is exposed.',
   sidewinder: 'Circles to keep the saw on you. Its left side is harmless.',
   mauler: 'A heavier Rammer. Slower to turn, much harder to shift.',
+  marksman: 'Shoots from its left side. Rush it while it reloads.',
+  drone: 'Light and quick. One solid hit sends it flying.',
+  bruiser: 'Shoves you into walls. Dodge the shove, then hit back.',
+  bulwark: 'Its nose is shielded. Bait the shove and get behind it.',
+  harvester: 'Pulls you into its drum. Break both side motors to stop it.',
 };
 
 export const rigOf = (id: EnemyId): RigDef => RIGS[id];

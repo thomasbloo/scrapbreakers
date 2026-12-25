@@ -1,5 +1,6 @@
-import { PARTS, PART_RULES, actionsOf, fitRig, powerUsed, type Fitting, type Mount } from '../config/parts';
+import { PART_RULES, actionsOf, fitRig, powerUsed, type Fitting, type Mount } from '../config/parts';
 import { RIGS, type PlayerRigId } from '../config/tuning';
+import type { Plan } from '../run/garage';
 import { LABELS } from './hud';
 
 export const MOUNT_NAMES: Record<Mount, string> = { front: 'Front', left: 'Left', right: 'Right', roof: 'Roof', rear: 'Rear' };
@@ -27,4 +28,17 @@ export function controlsLine(rig: PlayerRigId, fittings: Fitting[]): string {
   return `<b>Buttons</b> ${[...buttons, 'Boost'].join(', ')}${buttons.length ? '' : '. No weapon button'}`;
 }
 
-export const names = (fittings: Fitting[]): string => fittings.map((f) => PARTS[f.part].name.toLowerCase()).join(', ');
+/** Where a part could go. Blocked places can still be tapped, to read why. */
+export function mountChips(holder: HTMLElement, spots: { mount: Mount | 'store'; plan: Plan }[], on: Mount | 'store', pick: (m: Mount | 'store') => void): void {
+  holder.innerHTML = '';
+  for (const spot of spots) {
+    const b = document.createElement('button');
+    const swap = spot.plan.ok && spot.plan.displaced;
+    b.innerHTML = spot.mount === 'store' ? 'Store' : `${MOUNT_NAMES[spot.mount]}${swap ? '<small>swap</small>' : ''}`;
+    b.dataset.mount = spot.mount;
+    b.classList.toggle('no', !spot.plan.ok);
+    b.setAttribute('aria-pressed', String(spot.mount === on));
+    b.addEventListener('click', () => pick(spot.mount));
+    holder.append(b);
+  }
+}

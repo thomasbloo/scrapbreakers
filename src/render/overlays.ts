@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLADE, CANNON } from '../config/tuning';
+import { BLADE, CANNON, HARVESTER_AI, SHOVE } from '../config/tuning';
 import { DEG } from '../sim/math';
 
 const RAW = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }';
@@ -51,22 +51,25 @@ export function buildChevrons(): Chevrons {
   };
 }
 
-export function buildAimLine() {
-  const u = { uLen: { value: CANNON.range } };
+/** `threat` is an enemy's line: wider, amber while it tracks you, red once it will not move. */
+export function buildAimLine(threat = false) {
+  const u = { uLen: { value: CANNON.range }, uColor: { value: threat ? new THREE.Vector3(1, 0.6, 0.1) : new THREE.Vector3(1, 0.95, 0.78) }, uSolid: { value: 0 } };
   const mesh = strip(`
-    varying vec2 vUv; uniform float uLen;
+    varying vec2 vUv; uniform float uLen, uSolid; uniform vec3 uColor;
     void main(){
       float x = abs(vUv.x - .5) * 2.; float d = vUv.y * uLen;
-      float dash = step(.35, fract(d / .8));
+      float dash = max(uSolid, step(.35, fract(d / .8)));
       float a = smoothstep(1., .3, x) * dash * smoothstep(1., 1.8, d) * (1. - vUv.y * .55);
-      gl_FragColor = vec4(1., .95, .78, a * .85);
+      gl_FragColor = vec4(uColor, a * .85);
     }`, u);
   return {
     mesh,
-    set(x: number, z: number, heading: number, length: number) {
+    set(x: number, z: number, heading: number, length: number, locked = false) {
+      if (threat) u.uColor.value.set(1, locked ? 0.12 : 0.6, locked ? 0.05 : 0.1);
+      u.uSolid.value = locked ? 1 : 0;
       mesh.position.set(x, 0.07, z);
       mesh.rotation.y = heading;
-      mesh.scale.set(0.24, 1, length);
+      mesh.scale.set(threat ? 0.5 : 0.24, 1, length);
       u.uLen.value = length;
     },
   };
@@ -109,6 +112,30 @@ export const buildHurtFan = () => buildFan(1.75, 2.35, 32, new THREE.Vector3(1, 
 
 /** Danger zone on the Sidewinder's saw side. */
 export const buildSawFan = () => buildFan(1.0, 2.7, 62, new THREE.Vector3(1, 0.18, 0.08));
+
+/** Where a shove will land. */
+export const buildShoveFan = () => buildFan(1.0, SHOVE.reach + 0.3, SHOVE.halfArcDeg + 4, new THREE.Vector3(1, 0.2, 0.08));
+
+/** The Harvester's intake: stripes that crawl toward its mouth, amber as a warning, red while it pulls. */
+export function buildCone() {
+  const { mesh } = buildFan(1.4, HARVESTER_AI.range, HARVESTER_AI.halfDeg, new THREE.Vector3());
+  const u = { uHalf: { value: 0 }, uTime: { value: 0 }, uOn: { value: 0 } };
+  (mesh.material as THREE.ShaderMaterial).dispose();
+  mesh.material = new THREE.ShaderMaterial({
+    uniforms: u, vertexShader: RAW, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    fragmentShader: `
+      varying vec2 vUv; uniform float uHalf, uTime, uOn;
+      void main(){
+        float e = uHalf - abs(vUv.x);
+        if (e < 0.) discard;
+        float band = step(.55, fract(vUv.y * 7. + uTime * mix(.8, 3.2, uOn)));
+        float rim = step(e, .035);
+        float a = max(rim * .9, mix(.10, .16, uOn) + band * mix(.32, .5, uOn)) * (1. - vUv.y * .5);
+        gl_FragColor = vec4(mix(vec3(1.,.62,.08), vec3(1.,.13,.06), uOn), a);
+      }`,
+  });
+  return { mesh, uniforms: u };
+}
 
 export function blobTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');

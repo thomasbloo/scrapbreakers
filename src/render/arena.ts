@@ -143,12 +143,43 @@ function yard(): THREE.BufferGeometry {
 
 const flat = -Math.PI / 2;
 
+/** Fence around an arena of the given size: the three far sides, and the camera side on its own. */
+export function wallRing(scale: number): { far: THREE.BufferGeometry; near: THREE.BufferGeometry } {
+  const [hx, hz, ch] = [HX * scale, HZ * scale, CH * scale];
+  const T = 0.25;
+  const d = T * Math.SQRT1_2;
+  const diag = ch * Math.SQRT2 + 0.3;
+  const corner = (k: Kit, sx: number, sz: number) =>
+    wallRun(k, sx * (hx - ch / 2 + d), sz * (hz - ch / 2 + d), diag, sx * sz * (Math.PI / 4));
+  const far = new Kit();
+  wallRun(far, 0, -hz - T, (hx - ch) * 2 + 0.3, 0);
+  wallRun(far, -hx - T, 0, (hz - ch) * 2 + 0.3, Math.PI / 2);
+  wallRun(far, hx + T, 0, (hz - ch) * 2 + 0.3, Math.PI / 2);
+  corner(far, -1, -1);
+  corner(far, 1, -1);
+  const near = new Kit();
+  wallRun(near, 0, hz + T, (hx - ch) * 2 + 0.3, 0);
+  corner(near, -1, 1);
+  corner(near, 1, 1);
+  return { far: far.build(), near: near.build() };
+}
+
+/**
+ * Everything else stands on these two, so they are painted first, in order, and leave no depth behind.
+ * Letting the depth test sort two huge planes 4 cm apart made half the floor flicker away.
+ */
+function flatten(m: THREE.Mesh<THREE.BufferGeometry, THREE.Material>, order: number): void {
+  m.renderOrder = order;
+  m.material.depthWrite = m.material.depthTest = false;
+}
+
 export function buildArena(): Arena {
   const group = new THREE.Group();
 
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(90, 70), new THREE.MeshStandardMaterial({ color: 0x272c2f, roughness: 1 }));
   ground.rotation.x = flat;
   ground.position.y = -0.04;
+  flatten(ground, -2);
   group.add(ground);
 
   const floor = new THREE.Mesh(
@@ -157,38 +188,24 @@ export function buildArena(): Arena {
   );
   floor.rotation.x = flat;
   floor.receiveShadow = true;
+  flatten(floor, -1);
   group.add(floor);
 
   const wallMat = () => new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8, metalness: 0.1 });
-  const T = 0.25;
-  const d = T * Math.SQRT1_2;
-  const diag = CH * Math.SQRT2 + 0.3;
-  const corner = (k: Kit, sx: number, sz: number) =>
-    wallRun(k, sx * (HX - CH / 2 + d), sz * (HZ - CH / 2 + d), diag, sx * sz * (Math.PI / 4));
-
-  const far = new Kit();
-  wallRun(far, 0, -HZ - T, (HX - CH) * 2 + 0.3, 0);
-  wallRun(far, -HX - T, 0, (HZ - CH) * 2 + 0.3, Math.PI / 2);
-  wallRun(far, HX + T, 0, (HZ - CH) * 2 + 0.3, Math.PI / 2);
-  corner(far, -1, -1);
-  corner(far, 1, -1);
-  const farMesh = new THREE.Mesh(far.build(), wallMat());
+  const ring = wallRing(1);
+  const farMesh = new THREE.Mesh(ring.far, wallMat());
   farMesh.castShadow = true;
   group.add(farMesh);
 
-  const near = new Kit();
-  wallRun(near, 0, HZ + T, (HX - CH) * 2 + 0.3, 0);
-  corner(near, -1, 1);
-  corner(near, 1, 1);
   const nearWall = wallMat();
   nearWall.transparent = true;
-  group.add(new THREE.Mesh(near.build(), nearWall));
+  group.add(new THREE.Mesh(ring.near, nearWall));
 
   // Solid corner fill so the floor texture does not poke out past the chamfer.
   const fill = new Kit();
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const o = T * 1.2;
+      const o = 0.3;
       fill.box([CH * Math.SQRT2 + 1.4, 0.06, 2.2], 0x272c2f, {
         at: [sx * (HX - CH / 2 + 0.78 + o * 0.7), 0.0, sz * (HZ - CH / 2 + 0.78 + o * 0.7)], rot: [0, sx * sz * (Math.PI / 4), 0],
       });
