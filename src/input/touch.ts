@@ -65,10 +65,10 @@ export class TouchController {
   down(id: number, x: number, y: number, now: number): boolean {
     this.release(id, now, true);
     const { primary, boost, width } = this.layout;
-    const reach = (c: Circle) => Math.hypot(x - c.x, y - c.y) / (c.r * TOUCH.hitSlop);
-    const rp = reach(primary);
-    const rb = reach(boost);
-    if (this.boostId === null && rb <= 1 && rb <= rp) {
+    const reach = (c: Circle, slop: number) => Math.hypot(x - c.x, y - c.y) / (c.r * slop);
+    const rp = reach(primary, TOUCH.hitSlop);
+    const rb = reach(boost, TOUCH.boostSlop);
+    if (this.boostId === null && rb <= 1 && rp > 1) {
       this.boostId = id;
       this.boostEdge = true;
       return true;

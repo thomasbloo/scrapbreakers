@@ -61,7 +61,7 @@ export function stepDrive(s: DriveState, cmd: Command, rig: RigDef, dt: number):
 
   if (s.boosting) {
     along = rig.maxSpeed * rig.boost.mult;
-    lateral *= Math.exp(-DRIVE.lateralDamp * dt);
+    lateral *= Math.exp(-rig.boost.grip * dt);
   } else {
     const accel = rig.maxSpeed / DRIVE.timeToCruise;
     const brake = rig.maxSpeed / DRIVE.timeToCoast;

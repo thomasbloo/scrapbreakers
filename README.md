@@ -5,7 +5,15 @@ The full design is in [CLAUDE.md](CLAUDE.md).
 
 ## Current milestone: M1, playable duel
 
-One arena, three rigs, one enemy, instant rematch. **Waiting for a real phone playtest.** M2 has not been started.
+One arena, three rigs, one enemy, instant rematch. M2 has not been started.
+
+**First phone playtest (Thomas, build M1-3e4b690):** great overall, controls satisfying except boost.
+
+| Observation | Status |
+| --- | --- |
+| Boost did not feel responsive | Tuned, waiting for a second phone test |
+| Gunner a bit too easy once learned | Open |
+| Juggernaut spikes feel like trading blows | Open |
 
 ### How to play
 
@@ -29,6 +37,10 @@ All of them live in `src/config/tuning.ts`.
 | Cannon damage | 9 | 8 | It matched the blade's damage from a safe distance |
 | Rammer opening | none | no charge for 1.4 s | Time to start moving |
 
+Boost keeps the brief's speed, length and cooldown, but the nose now swings to the stick 2.4 times faster than normal
+during it. Before, a sideways boost gained no sideways distance at all. A press up to 0.3 s early is remembered,
+the button's touch area is larger, and it shakes when pressed too early.
+
 The Rammer also aims its charge partly ahead of a moving target, otherwise driving in circles was completely safe.
 The chevrons always show the real line. If crowded twice in a row it charges from close range.
 
@@ -38,14 +50,13 @@ The chevrons always show the real line. If crowded twice in a row it charges fro
 production bundle in Chromium (needs Playwright). `npm run balance` prints win rates and fight lengths for the scripted drivers.
 `npm run build:phone` writes a single self-contained HTML file to `dist-phone/`.
 
-Not checked: any real phone, real-device frame rate, Safari and Firefox.
+Not checked: real-device frame rate, the boost change on a phone, Safari and Firefox.
 
 ### Open questions for the playtest
 
-- Do you want a rematch before there is any reward? With which rig?
 - How long do your fights last? Scripted drivers take about 12 to 31 seconds. The target is 30 to 60.
-- Can you tell why you dodged or got hit?
-- Is the Gunner too fragile? Three clean charges destroy it.
+- Does boost now go where you push the stick, when you press it?
+- With a better boost, does the Juggernaut still trade blows, and is the Gunner still too easy?
 
 ### Left out of M1
 

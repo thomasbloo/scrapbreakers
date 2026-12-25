@@ -1,5 +1,5 @@
 import {
-  ARENA, BLADE, BODY, CANNON, CONTACT, MATCH, PRESS_BUFFER, RIGS, SIM, SPIKES, WALL,
+  ARENA, BLADE, BODY, BOOST_BUFFER, CANNON, CONTACT, MATCH, PRESS_BUFFER, RIGS, SIM, SPIKES, WALL,
   type PlayerRigId, type RigId,
 } from '../config/tuning';
 import { RammerAI, type Controller } from './ai';
@@ -38,7 +38,7 @@ export type SimEvent =
   | { type: 'shot'; robot: 0 | 1; from: Vec2; heading: number }
   | { type: 'shotEnd'; point: Vec2; wall: boolean }
   | { type: 'reload'; robot: 0 | 1 }
-  | { type: 'denied'; robot: 0 | 1; reason: 'range' }
+  | { type: 'denied'; robot: 0 | 1; reason: 'range' | 'boost' }
   | { type: 'overtime' }
   | { type: 'ko'; robot: 0 | 1 }
   | { type: 'result'; result: DuelResult };
@@ -207,7 +207,10 @@ export class Duel {
 
   private act(r: Robot, cmd: Command): void {
     if (cmd.attack) r.attackBuffer = PRESS_BUFFER;
-    if (cmd.boost) r.boostBuffer = PRESS_BUFFER;
+    if (cmd.boost) {
+      r.boostBuffer = BOOST_BUFFER;
+      if (r.boostCooldown > BOOST_BUFFER) this.events.push({ type: 'denied', robot: r.index, reason: 'boost' });
+    }
 
     if (r.boostBuffer > 0 && r.boostCooldown <= 1e-6) {
       r.boostBuffer = 0;

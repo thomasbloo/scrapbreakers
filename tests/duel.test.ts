@@ -42,6 +42,32 @@ describe('driving', () => {
     expect(later.filter((e) => e.type === 'boost' && e.robot === 0)).toHaveLength(1);
   });
 
+  it.each(PLAYER_RIGS)('%s can boost out of the way: the lunge follows the stick', (rig) => {
+    const sideways = (boost: boolean) => {
+      const { duel } = setup(rig, [13, 9, 0]);
+      place(duel, 0, -6, 0, EAST);
+      run(duel, 0.7, { move: { x: 1, z: 0 } });
+      run(duel, 0.25, (i) => ({ move: { x: 0, z: -1 }, boost: boost && i === 0 }));
+      return -duel.player.pos.z;
+    };
+    // Clear of a charging hull's half width, and far better than steering alone.
+    expect(sideways(true)).toBeGreaterThan(1.7);
+    expect(sideways(true)).toBeGreaterThan(sideways(false) * 4);
+  });
+
+  it('remembers a boost pressed just before it is ready, and reports one pressed too early', () => {
+    const { duel } = setup('gladiator', [7, 9, 0]);
+    place(duel, 0, -12, 0, EAST);
+    run(duel, 1, (i) => ({ boost: i === 0 }));
+    const early = run(duel, 0.5, (i) => ({ boost: i === 0 }));
+    expect(early.filter((e) => e.type === 'denied')).toHaveLength(1);
+    expect(early.filter((e) => e.type === 'boost')).toHaveLength(0);
+    run(duel, 0.65);
+    const close = run(duel, 0.35, (i) => ({ boost: i === 0 }));
+    expect(close.filter((e) => e.type === 'denied')).toHaveLength(0);
+    expect(close.filter((e) => e.type === 'boost')).toHaveLength(1);
+  });
+
   it('handbrake stops forward travel and doubles the turn rate', () => {
     const turned = (hold: boolean) => {
       const { duel } = setup('juggernaut', [7, 9, 0]);

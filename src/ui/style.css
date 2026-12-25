@@ -84,6 +84,8 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 .ctl.ready { background: #5b3a08d9; }
 .ctl.down { background: var(--amber); transform: scale(.95); }
 .ctl.down .icon { fill: #1a1204; } .ctl.down label { color: #1a1204; }
+.ctl.refused { animation: refuse .22s linear; }
+@keyframes refuse { 0%, 100% { translate: 0; } 25% { translate: -5px; } 75% { translate: 5px; } }
 #primary { width: 76px; height: 76px; right: calc(26px + var(--sr)); bottom: calc(24px + var(--sb)); }
 #boost .icon { inset: 11% 28% auto; width: 44%; height: 44%; }
 #boost { width: 60px; height: 60px; right: calc(120px + var(--sr)); bottom: calc(18px + var(--sb)); }
@@ -151,5 +153,5 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
   .row { margin-top: 8px; } #options label { min-height: 40px; }
   #options { gap: 0; }
 }
-body.calm .beat { animation: none; }
+body.calm .refused, body.calm .beat { animation: none; }
 @media (prefers-reduced-motion: reduce) { .beat { animation: none !important; } }

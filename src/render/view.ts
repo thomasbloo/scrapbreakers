@@ -227,6 +227,13 @@ export class View {
           const r = duel.robots[e.robot];
           const f = forward(r.heading);
           fx.dust({ x: r.pos.x - f.x * 1.2, z: r.pos.z - f.z * 1.2 }, { x: -f.x, z: -f.z }, 8);
+          // A burst on the very first frame, so the press is felt at once.
+          for (let i = 0; i < 6; i++) {
+            fx.puff(r.pos.x - f.x * 1.4, 0.75, r.pos.z - f.z * 1.4, {
+              color: i % 2 ? 0xffe2a0 : 0xff7a1f, size: 0.9, life: 0.2, alpha: 0.95, grow: 1.8,
+              vx: -f.x * (3 + i), vz: -f.z * (3 + i),
+            });
+          }
           break;
         }
         case 'ko': {

@@ -87,9 +87,17 @@ export class Hud {
       else if (e.type === 'overtime') this.say('Overtime', 'Get to the middle. The ring is closing.', 2.8);
       else if (e.type === 'ko') this.say('Knockout', '', 2);
       else if (e.type === 'result' && e.result.by === 'decision') this.say('Time', '', 1);
+      else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
       else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, 'Out of range', 'info', 17);
       else if (e.type === 'hit') this.hit(e.hit, view);
     }
+  }
+
+  /** Shake a button that was pressed while recharging, so the press is not a mystery. */
+  private refuse(el: HTMLElement): void {
+    el.classList.remove('refused');
+    void el.offsetWidth;
+    el.classList.add('refused');
   }
 
   private hit(h: HitInfo, view: View): void {

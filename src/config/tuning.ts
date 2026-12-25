@@ -13,7 +13,11 @@ export interface RigDef {
   turnDeg: number;
   /** Hull half extents. x is half the width, z is half the length. */
   half: { x: number; z: number };
-  boost: { mult: number; duration: number; cooldown: number; steer: number };
+  /**
+   * `steer` scales turn speed during the lunge. `grip` is how fast travel swings
+   * round to follow the nose (per second).
+   */
+  boost: { mult: number; duration: number; cooldown: number; steer: number; grip: number };
   primary: PrimaryKind;
   spikes: boolean;
   signature: string;
@@ -24,7 +28,7 @@ export const RIGS: Record<RigId, RigDef> = {
   gladiator: {
     id: 'gladiator', name: 'Gladiator', hp: 110, mass: 10, maxSpeed: 10, turnDeg: 260,
     half: { x: 0.9, z: 1.2 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 0.35 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
     primary: 'slash', spikes: false,
     signature: 'Sweeping blade',
     hint: 'Dodge the charge, then SLASH while its nose points away from you.',
@@ -32,7 +36,7 @@ export const RIGS: Record<RigId, RigDef> = {
   juggernaut: {
     id: 'juggernaut', name: 'Juggernaut', hp: 160, mass: 16, maxSpeed: 8, turnDeg: 205,
     half: { x: 1.0, z: 1.25 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 0.35 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
     primary: 'handbrake', spikes: true,
     signature: 'Front spikes',
     hint: 'Ram nose-first with BOOST. Hold BRAKE to spin round for another run.',
@@ -40,7 +44,7 @@ export const RIGS: Record<RigId, RigDef> = {
   gunner: {
     id: 'gunner', name: 'Gunner', hp: 85, mass: 8, maxSpeed: 11, turnDeg: 285,
     half: { x: 0.85, z: 1.15 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 0.35 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
     primary: 'gun', spikes: false,
     signature: 'Roof cannon',
     hint: 'Tap GUN to auto-aim one shot. Hold and drag to aim and keep firing.',
@@ -49,7 +53,7 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'rammer', name: 'Rammer', hp: 220, mass: 11, maxSpeed: 7, turnDeg: 190,
     half: { x: 0.95, z: 1.2 },
     // The charge is an ordinary boost with a locked heading: 14 m/s for 0.65 s.
-    boost: { mult: 2, duration: 0.65, cooldown: 1.1, steer: 0 },
+    boost: { mult: 2, duration: 0.65, cooldown: 1.1, steer: 0, grip: 9 },
     primary: 'none', spikes: true,
     signature: 'Charging spikes', hint: '',
   },
@@ -101,6 +105,8 @@ export const MATCH = {
 
 /** A press this close to ready is remembered, so a slightly early tap still counts. */
 export const PRESS_BUFFER = 0.16;
+/** Boost waits longer for its cooldown: a press just before ready should still go. */
+export const BOOST_BUFFER = 0.3;
 
 export const RAMMER_AI = {
   /** No charge is announced this early, so the player can get moving. */
@@ -118,5 +124,7 @@ export const RAMMER_AI = {
 
 export const TOUCH = {
   deadZone: 0.12, stickRadius: 56, stickTrail: 1.5, primarySize: 76, boostSize: 60,
-  hitSlop: 1.28, gunHoldDelay: 0.18, gunDragPx: 14,
+  hitSlop: 1.28,
+  /** Boost is the smaller target, so it forgives more. The primary button wins any overlap. */
+  boostSlop: 1.75, gunHoldDelay: 0.18, gunDragPx: 14,
 };

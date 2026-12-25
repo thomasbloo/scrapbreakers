@@ -79,6 +79,25 @@ describe('multi-pointer ownership', () => {
   });
 });
 
+describe('boost touch area', () => {
+  it('accepts a near miss but never takes touches from the primary button', () => {
+    // Real spacing from the stylesheet at 640 x 360.
+    const real = { primary: { x: 576, y: 298, r: 38 }, boost: { x: 490, y: 312, r: 30 } };
+    const press = (x: number, y: number) => {
+      const t = pad();
+      t.layout = { ...t.layout, width: 640, ...real };
+      t.down(1, x, y, 0);
+      return t.boostDown ? 'boost' : t.primaryDown ? 'primary' : 'none';
+    };
+    expect(press(490, 312 - 48)).toBe('boost');
+    expect(press(490 - 48, 312)).toBe('boost');
+    for (let a = 0; a < 360; a += 10) {
+      const r = 38 * 1.27;
+      expect(press(576 + Math.cos(a) * r, 298 + Math.sin(a) * r)).toBe('primary');
+    }
+  });
+});
+
 describe('stick', () => {
   it('has a 12% dead zone and reaches full power', () => {
     expect(applyDeadZone(0.11, 0)).toEqual({ x: 0, y: 0 });
