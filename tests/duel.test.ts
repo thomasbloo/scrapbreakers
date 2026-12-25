@@ -129,13 +129,29 @@ describe('collisions', () => {
     expect(hits(late, { source: 0 })).toHaveLength(0);
   });
 
-  it('Juggernaut spikes add their bonus nose-first', () => {
-    const { duel } = setup('juggernaut', [3, 0, 0]);
+  it.each([
+    ['side', 0, true], ['rear', EAST, true], ['nose', WEST, false],
+  ] as const)('Juggernaut spikes on the %s: flank bonus %#', (_where, foeHeading, flank) => {
+    const { duel } = setup('juggernaut', [3, 0, foeHeading]);
     place(duel, 0, -1, 0, EAST);
     const e = run(duel, 0.5, { boost: true });
     const [hit] = hits(e, { target: 1 });
-    expect(hit!.weapon).toBe('spikes');
-    expect(hit!.damage).toBe(bodyCheckDamage(hit!.speed, 11, 16) + spikeDamage(hit!.speed));
+    expect(hit).toMatchObject({ weapon: 'spikes', flank });
+    const scale = RIGS.juggernaut.spikeScale[flank ? 'flank' : 'front'];
+    expect(hit!.damage).toBe(bodyCheckDamage(hit!.speed, 11, 16) + Math.round(spikeDamage(hit!.speed) * scale));
+    // Only a nose-to-nose ram meets the Rammer's own spikes.
+    expect(hits(e, { target: 0, weapon: 'spikes' })).toHaveLength(flank ? 0 : 1);
+  });
+
+  it("the Rammer's spikes keep the standard bonus wherever they land", () => {
+    for (const heading of [0, EAST]) {
+      const { duel, puppet } = setup('gladiator', [3, 0, WEST]);
+      place(duel, 0, -1, 0, heading);
+      puppet.command = { boost: true };
+      const [hit] = hits(run(duel, 0.5), { target: 0 });
+      expect(hit!.damage).toBe(bodyCheckDamage(hit!.speed, 10, 11) + spikeDamage(hit!.speed));
+      expect(hit!.flank).toBe(false);
+    }
   });
 
   it('gives no spike bonus when reversing or being hit from behind', () => {
@@ -212,6 +228,9 @@ describe('cannon', () => {
     const e = run(near.duel, 1, (i) => ({ attack: i === 0 }));
     expect(e.filter((x) => x.type === 'shot')).toHaveLength(1);
     expect(hits(e, { weapon: 'cannon' })).toHaveLength(1);
+    // The tap aimed itself, so it hits softer than a shot aimed by hand.
+    expect(hits(e, { weapon: 'cannon' })[0]!.damage).toBe(CANNON.tapDamage);
+    expect(CANNON.tapDamage).toBeLessThan(CANNON.damage);
     const far = setup('gunner', [12, 0, 0]);
     place(far.duel, 0, -12, 0, EAST);
     const f = run(far.duel, 0.5, (i) => ({ attack: i === 0 }));

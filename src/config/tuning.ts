@@ -20,6 +20,8 @@ export interface RigDef {
   boost: { mult: number; duration: number; cooldown: number; steer: number; grip: number };
   primary: PrimaryKind;
   spikes: boolean;
+  /** Scales the spike bonus by where it lands: on the target's nose, or its side and rear. */
+  spikeScale: { front: number; flank: number };
   signature: string;
   hint: string;
 }
@@ -29,7 +31,7 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'gladiator', name: 'Gladiator', hp: 110, mass: 10, maxSpeed: 10, turnDeg: 260,
     half: { x: 0.9, z: 1.2 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    primary: 'slash', spikes: false,
+    primary: 'slash', spikes: false, spikeScale: { front: 1, flank: 1 },
     signature: 'Sweeping blade',
     hint: 'Dodge the charge, then SLASH while its nose points away from you.',
   },
@@ -37,24 +39,24 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'juggernaut', name: 'Juggernaut', hp: 160, mass: 16, maxSpeed: 8, turnDeg: 205,
     half: { x: 1.0, z: 1.25 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    primary: 'handbrake', spikes: true,
+    primary: 'handbrake', spikes: true, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Front spikes',
-    hint: 'Ram nose-first with BOOST. Hold BRAKE to spin round for another run.',
+    hint: 'Ram its side or rear with BOOST. Nose to nose hurts you more. BRAKE turns fast.',
   },
   gunner: {
     id: 'gunner', name: 'Gunner', hp: 85, mass: 8, maxSpeed: 11, turnDeg: 285,
     half: { x: 0.85, z: 1.15 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    primary: 'gun', spikes: false,
+    primary: 'gun', spikes: false, spikeScale: { front: 1, flank: 1 },
     signature: 'Roof cannon',
-    hint: 'Tap GUN to auto-aim one shot. Hold and drag to aim and keep firing.',
+    hint: 'Hold and drag GUN to aim: full damage. A quick tap aims itself but hits softer.',
   },
   rammer: {
     id: 'rammer', name: 'Rammer', hp: 220, mass: 11, maxSpeed: 7, turnDeg: 190,
     half: { x: 0.95, z: 1.2 },
     // The charge is an ordinary boost with a locked heading: 14 m/s for 0.65 s.
     boost: { mult: 2, duration: 0.65, cooldown: 1.1, steer: 0, grip: 9 },
-    primary: 'none', spikes: true,
+    primary: 'none', spikes: true, spikeScale: { front: 1, flank: 1 },
     signature: 'Charging spikes', hint: '',
   },
 };
@@ -87,7 +89,8 @@ export const BLADE = {
 export const SPIKES = { coneDeg: 45, minClosing: 3, base: 8, perSpeed: 0.8, max: 24, shove: 4.5, stagger: 0.32 };
 
 export const CANNON = {
-  damage: 8, interval: 0.32, speed: 24, range: 14, magazine: 8, reload: 1.5,
+  /** Full damage is for shots the player aims. Auto-aimed taps trade power for ease. */
+  damage: 8, tapDamage: 5, interval: 0.32, speed: 24, range: 14, magazine: 8, reload: 1.5,
   muzzle: 1.35, recoil: 0.45, push: 0.7,
 };
 

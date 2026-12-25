@@ -200,7 +200,7 @@ export class View {
           fx.spark(h.point, h.dir, h.weapon === 'cannon' ? 6 : Math.min(26, 8 + h.damage * 0.6), h.weapon === 'cannon' ? 6 : 11);
           fx.flash(h.point, h.weapon === 'cannon' ? 0.7 : 1.7);
           if (h.speed > 0) fx.dust(h.point, h.dir, 7);
-          if (h.weapon === 'spikes') fx.ring(h.point, 2.2, 0.28, 0xffc069);
+          if (h.weapon === 'spikes') fx.ring(h.point, h.flank ? 3.4 : 2.2, 0.28, h.flank ? 0xffffff : 0xffc069);
           bump(h.damage / (h.target === 0 ? 45 : 70));
           if (h.target === 0) {
             this.hurtLife = 0.55;
@@ -216,7 +216,7 @@ export class View {
         case 'shot': {
           const a = this.actors[e.robot];
           if (a) a.recoil = 1;
-          fx.flash(e.from, 0.9, 1.12);
+          fx.flash(e.from, e.aimed ? 0.9 : 0.6, 1.12);
           fx.spark(e.from, forward(e.heading), 3, 9, 1.12);
           break;
         }
@@ -281,7 +281,7 @@ export class View {
     duel.robots.forEach((r, i) => this.poseActor(this.actors[i]!, r, shown[i as 0 | 1], dt));
     this.poseOverlays(duel, shown, dt);
     this.effects.setShots(duel.projectiles.map((p) => ({
-      x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z),
+      x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z), size: p.aimed ? 1 : 0.6,
     })));
     this.effects.update(dt);
     this.arena.setZone(duel.zone, duel.time >= MATCH.overtime && duel.phase !== 'countdown', this.clock);

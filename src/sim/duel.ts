@@ -8,7 +8,7 @@ import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from '.
 import { PhysicsWorld, type Contact } from './physics';
 import { Robot } from './robot';
 import {
-  bodyCheckDamage, hitSide, insideMargin, spikeDamage, spikesBite, wallDamage, zoneScale, type HitSide,
+  bodyCheckDamage, hitSide, insideMargin, isFlank, spikeDamage, spikesBite, wallDamage, zoneScale, type HitSide,
 } from './rules';
 
 export type WeaponId = 'blade' | 'spikes' | 'cannon' | 'body' | 'wall' | 'zone';
@@ -23,6 +23,8 @@ export interface HitInfo {
   /** Direction the force travels through the target. */
   dir: Vec2;
   side: HitSide;
+  /** Spikes that landed on a side or the rear for extra damage. */
+  flank: boolean;
   /** Closing speed for collisions. */
   speed: number;
   time: number;
@@ -35,7 +37,7 @@ export type SimEvent =
   | { type: 'thud'; point: Vec2; normal: Vec2; speed: number }
   | { type: 'slash'; robot: 0 | 1 }
   | { type: 'boost'; robot: 0 | 1 }
-  | { type: 'shot'; robot: 0 | 1; from: Vec2; heading: number }
+  | { type: 'shot'; robot: 0 | 1; from: Vec2; heading: number; aimed: boolean }
   | { type: 'shotEnd'; point: Vec2; wall: boolean }
   | { type: 'reload'; robot: 0 | 1 }
   | { type: 'denied'; robot: 0 | 1; reason: 'range' | 'boost' }
@@ -43,7 +45,7 @@ export type SimEvent =
   | { type: 'ko'; robot: 0 | 1 }
   | { type: 'result'; result: DuelResult };
 
-export interface Projectile { id: number; owner: 0 | 1; pos: Vec2; prev: Vec2; dir: Vec2; travelled: number }
+export interface Projectile { id: number; owner: 0 | 1; pos: Vec2; prev: Vec2; dir: Vec2; travelled: number; aimed: boolean }
 
 export interface WeaponTally { hits: number; damage: number }
 
@@ -246,9 +248,9 @@ export class Duel {
         return;
       }
       r.turret = heading;
-      this.shoot(r);
+      this.shoot(r, false);
     } else if (cmd.fire && cmd.aim !== null) {
-      this.shoot(r);
+      this.shoot(r, true);
     }
   }
 
@@ -263,17 +265,17 @@ export class Duel {
     return headingOf(dx, dz);
   }
 
-  private shoot(r: Robot): void {
+  private shoot(r: Robot, aimed: boolean): void {
     const dir = forward(r.turret);
     // Start the sweep at the turret centre so point-blank targets are not skipped.
     this.projectiles.push({
-      id: this.nextProjectile++, owner: r.index, pos: { ...r.pos }, prev: { ...r.pos }, dir, travelled: 0,
+      id: this.nextProjectile++, owner: r.index, pos: { ...r.pos }, prev: { ...r.pos }, dir, travelled: 0, aimed,
     });
     r.ammo -= 1;
     r.shotCooldown = CANNON.interval;
     this.pushRobot(r, { x: -dir.x, z: -dir.z }, CANNON.recoil);
     this.events.push({
-      type: 'shot', robot: r.index, heading: r.turret,
+      type: 'shot', robot: r.index, heading: r.turret, aimed,
       from: { x: r.pos.x + dir.x * CANNON.muzzle, z: r.pos.z + dir.z * CANNON.muzzle },
     });
     if (r.ammo === 0) {
@@ -316,8 +318,11 @@ export class Duel {
       const s = target.index === 1 ? 1 : -1;
       const dir = { x: n.x * s, z: n.z * s };
       const spiked = bite[source.index];
-      const damage = bodyCheckDamage(closing, target.rig.mass, source.rig.mass) + (spiked ? spikeDamage(closing) : 0);
-      this.damage(target, source.index, spiked ? 'spikes' : 'body', damage, c.point, dir, closing);
+      const flank = spiked && isFlank(target.heading, { x: -dir.x, z: -dir.z });
+      const scale = source.rig.spikeScale[flank ? 'flank' : 'front'];
+      const bonus = spiked ? Math.round(spikeDamage(closing) * scale) : 0;
+      const damage = bodyCheckDamage(closing, target.rig.mass, source.rig.mass) + bonus;
+      this.damage(target, source.index, spiked ? 'spikes' : 'body', damage, c.point, dir, closing, flank && scale > 1);
       if (spiked) {
         this.pushRobot(target, dir, SPIKES.shove * clamp(source.rig.mass / target.rig.mass, 0.6, 1.6));
         target.stagger = SPIKES.stagger;
@@ -397,7 +402,7 @@ export class Duel {
       const hull = this.physics.rayHull(p.pos, p.dir, step, target.hull);
       if (hull && (!wall || hull.distance <= wall.distance)) {
         if (live) {
-          this.damage(target, p.owner, 'cannon', CANNON.damage, hull.point, p.dir, 0);
+          this.damage(target, p.owner, 'cannon', p.aimed ? CANNON.damage : CANNON.tapDamage, hull.point, p.dir, 0);
           this.pushRobot(target, p.dir, CANNON.push);
         }
         this.events.push({ type: 'shotEnd', point: hull.point, wall: false });
@@ -436,10 +441,10 @@ export class Duel {
   }
 
   private damage(
-    target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number,
+    target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number, flank = false,
   ): void {
     if (amount <= 0) return;
-    const hit = this.applyDamage(target, source, weapon, amount, point, dir, speed);
+    const hit = this.applyDamage(target, source, weapon, amount, point, dir, speed, flank);
     if (target.index === 1 && speed > 0 && (!this.bestImpact || amount > this.bestImpact.damage)) {
       if (source === 0) this.bestImpact = { damage: amount, speed };
     }
@@ -447,10 +452,10 @@ export class Duel {
   }
 
   private applyDamage(
-    target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number,
+    target: Robot, source: 0 | 1 | null, weapon: WeaponId, amount: number, point: Vec2, dir: Vec2, speed: number, flank = false,
   ): HitInfo {
     const hit: HitInfo = {
-      target: target.index, source, weapon, damage: amount, point, dir, speed, time: this.time,
+      target: target.index, source, weapon, damage: amount, point, dir, speed, flank, time: this.time,
       side: hitSide(target.pos, target.heading, point),
     };
     const tally = (this.taken[target.index][weapon] ??= { hits: 0, damage: 0 });

@@ -102,7 +102,7 @@ export class Hud {
 
   private hit(h: HitInfo, view: View): void {
     const size = clamp(17 + h.damage * 0.45, 17, 34);
-    this.float(view, h.point.x, h.point.z, `${Math.round(h.damage)}`, h.target === 1 ? 'mine' : 'hurt', size);
+    this.float(view, h.point.x, h.point.z, `${Math.round(h.damage)}${h.flank ? ' flank!' : ''}`, h.target === 1 ? 'mine' : 'hurt', size);
     // A scrape right after a big hit must not hide what really hurt.
     if (h.target === 0 && (h.damage >= this.noteDamage || this.noteLeft < 0.9)) {
       this.noteDamage = h.damage;

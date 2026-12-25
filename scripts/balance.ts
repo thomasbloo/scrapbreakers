@@ -1,6 +1,6 @@
 // Headless balance check: scripted drivers of varying skill against the Rammer.
 // It guides tuning. It does not replace a human playtest.
-import { CANNON, PLAYER_RIGS, SIM, type PlayerRigId } from '../src/config/tuning';
+import { CANNON, PLAYER_RIGS, RIGS, SIM, type PlayerRigId } from '../src/config/tuning';
 import { idleCommand, type Command } from '../src/sim/drive';
 import { Duel } from '../src/sim/duel';
 import { forward, headingOf, makeRng, wrapAngle, type Vec2 } from '../src/sim/math';
@@ -88,8 +88,52 @@ const dodger = (react: number): Bot => (d, rng, mem) => {
   return cmd;
 };
 
+/** Gunner that aims by hand: leads the target, with a lagging, slightly shaky thumb. */
+const marksman = (react: number): Bot => {
+  const drive = dodger(react);
+  return (d, rng, mem) => {
+    const cmd = drive(d, rng, mem);
+    cmd.attack = false;
+    mem.n = (mem.n ?? 0) + 1;
+    if (mem.n % 10 === 1) {
+      const t = range(d) / CANNON.speed;
+      const x = d.foe.pos.x + d.foe.vel.x * t - d.player.pos.x;
+      const z = d.foe.pos.z + d.foe.vel.z * t - d.player.pos.z;
+      mem.aim = headingOf(x, z) + (rng() - 0.5) * 0.3;
+    }
+    cmd.aim = mem.aim ?? 0;
+    cmd.fire = range(d) < CANNON.range;
+    return cmd;
+  };
+};
+
+/** Juggernaut that steps aside, then goes round to the side instead of meeting the nose. */
+const flanker = (react: number): Bot => {
+  const drive = dodger(react);
+  return (d, rng, mem) => {
+    const cmd = drive(d, rng, mem);
+    const foe = d.foe;
+    if (foe.intent === 'telegraph' || foe.intent === 'locked' || foe.intent === 'charge') return cmd;
+    const f = forward(foe.heading);
+    const dx = d.player.pos.x - foe.pos.x;
+    const dz = d.player.pos.z - foe.pos.z;
+    const r = Math.hypot(dx, dz) || 1;
+    if ((dx * f.x + dz * f.z) / r < 0.5) return cmd;
+    // In front of the spikes: circle toward the nearer flank first.
+    const side = dx * f.z - dz * f.x >= 0 ? 1 : -1;
+    cmd.boost = false;
+    cmd.hold = false;
+    cmd.move = toward(d, clampInside({ x: foe.pos.x + f.z * side * 4.5, z: foe.pos.z - f.x * side * 4.5 }, 1.6, d.zone));
+    return cmd;
+  };
+};
+
 const bots: Record<string, Bot> = {
   novice, circler, 'dodger .45s': dodger(0.45), 'dodger .25s': dodger(0.25),
+};
+const extra: Partial<Record<PlayerRigId, Record<string, Bot>>> = {
+  juggernaut: { 'flanker .45s': flanker(0.45), 'flanker .25s': flanker(0.25) },
+  gunner: { 'aimed .45s': marksman(0.45), 'aimed .25s': marksman(0.25) },
 };
 
 export function run(rig: PlayerRigId, bot: Bot, seed: number) {
@@ -99,25 +143,31 @@ export function run(rig: PlayerRigId, bot: Bot, seed: number) {
   let walls = 0;
   let charges = 0;
   let landed = 0;
+  let clashes = 0;
+  let flanks = 0;
   while (d.phase !== 'over') {
     d.step(bot(d, rng, mem));
     for (const e of d.drainEvents()) {
       if (e.type === 'boost' && e.robot === 1) charges++;
       if (e.type === 'hit' && e.hit.target === 1 && e.hit.weapon === 'wall') walls++;
       if (e.type === 'hit' && e.hit.target === 0 && e.hit.weapon === 'spikes') landed++;
+      if (e.type === 'hit' && e.hit.target === 1 && e.hit.weapon === 'spikes') {
+        if (e.hit.side === 'front') clashes++;
+        else flanks++;
+      }
     }
   }
   const r = d.result!;
   d.dispose();
-  return { ...r, walls, charges, landed };
+  return { ...r, walls, charges, landed, clashes, flanks };
 }
 
 await initPhysics();
 const N = 40;
 const only = process.argv[2];
-console.log('rig         driver        win  draw  median s  hp left%  charges  landed  wall crashes');
+console.log('rig         driver        win  draw  median s  hp left  charges  landed  wall crashes  front rams  flank rams');
 for (const rig of PLAYER_RIGS.filter((r) => !only || r === only)) {
-  for (const [name, bot] of Object.entries(bots)) {
+  for (const [name, bot] of Object.entries({ ...bots, ...extra[rig] })) {
     const rs = Array.from({ length: N }, (_, i) => run(rig, bot, i + 1));
     const avg = (f: (r: (typeof rs)[number]) => number) => rs.reduce((s, r) => s + f(r), 0) / N;
     const times = rs.map((r) => r.time).sort((a, b) => a - b);
@@ -126,10 +176,11 @@ for (const rig of PLAYER_RIGS.filter((r) => !only || r === only)) {
       `${Math.round(avg((r) => (r.winner === 0 ? 100 : 0)))}%`.padStart(5),
       `${Math.round(avg((r) => (r.winner === null ? 100 : 0)))}%`.padStart(5),
       times[N >> 1]!.toFixed(1).padStart(8),
-      avg((r) => r.hp[0]).toFixed(0).padStart(9),
+      `${((avg((r) => r.hp[0]) / RIGS[rig].hp) * 100).toFixed(0)}%`.padStart(9),
       avg((r) => r.charges).toFixed(1).padStart(8),
       avg((r) => r.landed).toFixed(1).padStart(7),
       avg((r) => r.walls).toFixed(1).padStart(8),
+      avg((r) => r.clashes).toFixed(1).padStart(14), avg((r) => r.flanks).toFixed(1).padStart(11),
     );
   }
 }

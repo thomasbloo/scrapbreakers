@@ -29,6 +29,12 @@ export function spikesBite(heading: number, toTarget: Vec2, contactNormal: Vec2)
     && f.x * contactNormal.x + f.z * contactNormal.z >= cone;
 }
 
+/** True when a contact lands on the target's side or rear rather than its nose. */
+export function isFlank(targetHeading: number, outwardNormal: Vec2): boolean {
+  const f = forward(targetHeading);
+  return f.x * outwardNormal.x + f.z * outwardNormal.z < Math.cos(45 * DEG);
+}
+
 export type HitSide = 'front' | 'left' | 'right' | 'rear';
 
 /** Which side of the victim a world point lies on. */

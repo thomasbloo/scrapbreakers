@@ -162,10 +162,10 @@ export class Effects {
     if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
   }
 
-  setShots(list: { x: number; z: number; heading: number }[]): void {
+  setShots(list: { x: number; z: number; heading: number; size: number }[]): void {
     for (let i = 0; i < SHOTS; i++) {
       const s = list[i];
-      this.tmp.scale.setScalar(s ? 1 : 0);
+      this.tmp.scale.setScalar(s?.size ?? 0);
       this.tmp.position.set(s?.x ?? 0, 1.1, s?.z ?? 0);
       this.tmp.rotation.set(0, s?.heading ?? 0, 0);
       this.tmp.updateMatrix();

@@ -12,8 +12,8 @@ One arena, three rigs, one enemy, instant rematch. M2 has not been started.
 | Observation | Status |
 | --- | --- |
 | Boost did not feel responsive | Tuned, waiting for a second phone test |
-| Gunner a bit too easy once learned | Open |
-| Juggernaut spikes feel like trading blows | Open |
+| Gunner a bit too easy once learned | Tuned: auto-aimed taps hit softer |
+| Juggernaut spikes feel like trading blows | Tuned: ram the side or rear, not the nose |
 
 ### How to play
 
@@ -28,13 +28,15 @@ Floor chevrons show the Rammer's charge. Amber means it is still aiming. Red mea
 
 ### Numbers changed from the brief
 
-Scripted drivers finished fights in 5 to 10 seconds with the original values, so three were tuned.
+Scripted drivers finished fights in 5 to 10 seconds with the original values, so some were tuned.
+Others followed from the phone playtest.
 All of them live in `src/config/tuning.ts`.
 
 | Value | Brief | Now | Why |
 | --- | ---: | ---: | --- |
 | Rammer HP | 100 | 220 | Fights ended before a second charge |
-| Cannon damage | 9 | 8 | It matched the blade's damage from a safe distance |
+| Cannon damage | 9 | 8 aimed by hand, 5 for an auto-aimed tap | Tapping won nearly every fight from a safe distance |
+| Juggernaut spike bonus | same everywhere | a quarter on the nose, 1¼ on side or rear | Nose-to-nose rams were an even trade |
 | Rammer opening | none | no charge for 1.4 s | Time to start moving |
 
 Boost keeps the brief's speed, length and cooldown, but the nose now swings to the stick 2.4 times faster than normal
@@ -50,13 +52,14 @@ The chevrons always show the real line. If crowded twice in a row it charges fro
 production bundle in Chromium (needs Playwright). `npm run balance` prints win rates and fight lengths for the scripted drivers.
 `npm run build:phone` writes a single self-contained HTML file to `dist-phone/`.
 
-Not checked: real-device frame rate, the boost change on a phone, Safari and Firefox.
+Not checked: real-device frame rate, the changes since the first phone playtest, Safari and Firefox.
 
 ### Open questions for the playtest
 
 - How long do your fights last? Scripted drivers take about 12 to 31 seconds. The target is 30 to 60.
 - Does boost now go where you push the stick, when you press it?
-- With a better boost, does the Juggernaut still trade blows, and is the Gunner still too easy?
+- As Juggernaut, do you now try to get round the Rammer?
+- Is the Gunner still too easy when you aim by hand? The scripted drivers that aim still win every fight.
 
 ### Left out of M1
 
