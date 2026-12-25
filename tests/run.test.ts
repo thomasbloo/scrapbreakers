@@ -1,3 +1,4 @@
+import { drawMap } from '../src/ui/map';
 import { describe, expect, it } from 'vitest';
 import { ARENAS } from '../src/config/arenas';
 import { MODS, MOD_IDS, MOD_RULES } from '../src/config/mods';
@@ -395,5 +396,31 @@ describe('saving', () => {
     files.discover(['saw', 'coil']);
     files.discover(['saw', 'magnet']);
     expect(files.loadRecord()).toMatchObject({ best: { wins: 3 }, discovered: ['saw', 'coil', 'magnet'] });
+  });
+});
+
+describe('the road so far', () => {
+  it('remembers every turning, and draws a map even for a save that has none', () => {
+    const run = Run.start('gladiator', 5);
+    for (const turn of [0, 1, 1, 0]) {
+      if (run.phase === 'route') {
+        run.pick(turn);
+        run.enter();
+      }
+      run.finishFight({ won: true, hp: 100, time: 10, parts: [] });
+      run.choose({ kind: 'scrap' });
+      while (run.phase !== 'route') {
+        if (run.phase === 'mods') run.takeMod(run.state.modOffers[0]!);
+        else run.proceed();
+      }
+    }
+    expect(run.state.trail).toEqual([0, 1, 1, 0]);
+    expect(drawMap(run.state).match(/class="walked"/g)).toHaveLength(4);
+    const { trail, ...old } = run.state;
+    expect(trail).toBeDefined();
+    expect(drawMap(old)).toContain('<svg');
+    const later = new Run(old);
+    later.enter();
+    expect(later.state.trail).toEqual([null, null, null, null, 0]);
   });
 });

@@ -18,6 +18,8 @@ import { SalvageScreen } from './ui/salvage';
 import { buildRigList, fillCrown, fillMenu, fillResult, showScreen } from './ui/screens';
 import { SetupScreen } from './ui/setup';
 import { StopScreen } from './ui/stops';
+import { Cues } from './audio/cues';
+import { Sound } from './audio/sound';
 
 type Mode = 'menu' | 'setup' | 'salvage' | 'stop' | 'garage' | 'crown' | 'fight' | 'paused' | 'result';
 
@@ -61,6 +63,8 @@ class App {
   private loop = new FixedLoop();
   private settings = loadSettings();
   private hud = new Hud();
+  private sound = new Sound();
+  private cues = new Cues();
   private input: InputBinder;
   private markRig: (id: PlayerRigId) => void;
   private size = { w: 1, h: 1 };
@@ -88,7 +92,13 @@ class App {
       this.garage.openRun(this.run!);
     };
     const moved = () => this.showPhase();
-    this.salvage = new SalvageScreen({ show, garage, moved });
+    this.salvage = new SalvageScreen({
+      show, garage,
+      moved: () => {
+        this.sound.play('take');
+        moved();
+      },
+    });
     this.stop = new StopScreen({ show, garage, moved });
     this.setup = new SetupScreen({
       back: () => (this.testing ? this.testGarage() : this.menu()),
@@ -134,6 +144,11 @@ class App {
     $('build').textContent = `Build ${__BUILD_ID__}`;
     this.bindOptions();
 
+    // One click sound for every button on every screen.
+    document.addEventListener('click', (e) => {
+      if ((e.target as Element).closest?.('button, input')) this.sound.play('click');
+    });
+
     for (const type of ['resize', 'orientationchange']) window.addEventListener(type, () => this.layout());
     window.visualViewport?.addEventListener('resize', () => this.layout());
     document.addEventListener('fullscreenchange', () => this.layout());
@@ -161,6 +176,9 @@ class App {
         this.applySettings();
       });
     };
+    bind('opt-sound', 'sound');
+    bind('opt-shake', 'shake');
+    $('opt-shake').closest('label')!.hidden = !Sound.canShake;
     bind('opt-low', 'low');
     bind('opt-motion', 'calm');
     bind('opt-diag', 'diagnostics');
@@ -187,6 +205,8 @@ class App {
   private applySettings(): void {
     this.view.setLowQuality(this.settings.low);
     this.view.reducedMotion = this.settings.calm;
+    this.sound.on = this.settings.sound;
+    this.sound.shake = this.settings.shake;
     document.body.classList.toggle('calm', this.settings.calm);
     $('diag').hidden = !this.settings.diagnostics;
   }
@@ -362,6 +382,7 @@ class App {
     }
     this.duel = new Duel(this.rig, options);
     this.view.startDuel(this.duel);
+    this.cues.reset();
     const { arena } = this.duel;
     const round = !run ? '' : run.state.fight === RUN.boss ? 'Boss' : `Fight ${run.state.fight}`;
     const tip = arena.id !== 'yard' ? `${arena.name}. ${arena.hazard}.` : run ? 'Outlined parts can break. Any you spare are yours to take.' : '';
@@ -380,6 +401,7 @@ class App {
   private pause(reason: string): void {
     if (this.mode !== 'fight') return;
     this.mode = 'paused';
+    this.sound.hush();
     this.loop.pause();
     this.input.clear();
     $('pause-why').textContent = reason;
@@ -407,8 +429,9 @@ class App {
   };
 
   private react(events: SimEvent[]): void {
-    if (!events.length) return;
     const duel = this.duel!;
+    this.sound.report(this.cues.read(events, duel));
+    if (!events.length) return;
     this.view.handle(events, duel);
     this.hud.handle(events, duel, this.view);
     for (const e of events) {
@@ -473,7 +496,7 @@ class App {
   snapshot() {
     const d = this.duel;
     return {
-      mode: this.mode, rig: this.rig, fights: this.fights, touches: this.input.touch.activeCount,
+      mode: this.mode, rig: this.rig, sound: this.sound.state, fights: this.fights, touches: this.input.touch.activeCount,
       held: { stick: !!this.input.touch.stick, primary: !!this.input.touch.buttons[0].press, second: !!this.input.touch.buttons[1].press, boost: this.input.touch.boostDown },
       run: this.run && { phase: this.run.phase, fight: this.run.state.fight, wins: this.run.state.wins, mods: this.run.state.mods, ...this.run.loadout, offers: this.run.state.offers, encounter: this.run.encounter },
       intents: d?.robots.map((r) => r.intent) ?? [], saved: this.files.loadRun()?.phase ?? null, arena: d?.arena.id ?? null, out: d?.robots.map((r) => r.out) ?? [],

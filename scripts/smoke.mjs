@@ -109,6 +109,13 @@ async function duelChecks() {
     return r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5;
   }).length);
   check('menu fits 640 x 360', overflow === 0, overflow);
+  check('sound starts after the first taps', (await state()).sound === 'running', (await state()).sound);
+  await page.tap('#open-settings');
+  await shot('settings');
+  const settings = '#settings .card, #settings button, #settings label';
+  check('settings fit 640 x 360', await inside(settings) === 0 && await clashes('#settings button, #settings label, #settings h2, #build') === 0);
+  await page.evaluate(() => { window.buzzed = []; navigator.vibrate = (x) => window.buzzed.push(x); });
+  await page.tap('#close-settings');
 
   // Handbrake rig: independent thumbs.
   await page.tap('[data-rig=juggernaut]');
@@ -183,6 +190,7 @@ async function duelChecks() {
 
   // Lose on purpose, then restart ten times.
   const over = await until((s) => s.mode === 'result', 100000);
+  check('taking hits shakes the phone', await page.evaluate(() => window.buzzed.some((x) => Array.isArray(x) && x.length)));
   check('fight reaches a result', over !== null, over ? `${over.time.toFixed(1)} s` : '');
   await page.waitForTimeout(300);
   await shot('result');
@@ -260,6 +268,7 @@ async function runChecks() {
   await page.waitForTimeout(400);
   await shot('route');
   check('the fork shows two fights and fits', await page.locator('#stop .offer').count() === 2 && await stopFits());
+  check('the map draws the road and fits', await page.locator('#stop-map .walked').count() === 1 && await inside('#stop-map') === 0 && await clashes('#stop-map, #stop-note, #stop .offer, #stop-title, #stop-sub, #stop footer > *') === 0);
   await page.tap('#stop [data-id="1"]');
   const second = (await run()).encounter;
   await page.tap('#stop-garage');

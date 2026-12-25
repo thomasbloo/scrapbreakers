@@ -30,6 +30,7 @@ function sound(s: RunState): boolean {
     && s.mods.every((m) => MOD_IDS.includes(m)) && s.modOffers.every((m) => MOD_IDS.includes(m))
     && !!s.options[s.picked] && s.options.every((e) => ARENA_IDS.includes(e.arena) && e.foes.length > 0 && e.foes.every((f) => f.id in RIGS && f.parts.every((p) => isPart(p.part))))
     && s.offers.every((o) => o.kind !== 'part' || isPart(o.part))
+    && (s.trail === undefined || Array.isArray(s.trail))
     && (s.phase !== 'shop' || (!!s.shop && s.shop.parts.every((p) => p === null || isPart(p))));
 }
 

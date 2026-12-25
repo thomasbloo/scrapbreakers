@@ -6,6 +6,7 @@ import { encounterName, gearOf, type Encounter } from '../run/encounters';
 import type { Plan } from '../run/garage';
 import type { Run } from '../run/run';
 import { $ } from './hud';
+import { drawMap } from './map';
 import { controlsLine, mountChips, statRows } from './stats';
 
 export interface StopHooks {
@@ -54,6 +55,7 @@ export class StopScreen {
     $('stop-list').innerHTML = $('stop-acts').innerHTML = $('stop-mounts').innerHTML = '';
     $('stop-stats').innerHTML = statRows(r.rig, l.fittings, l.fittings);
     $('stop-note').innerHTML = '';
+    $('stop-map').innerHTML = r.phase === 'route' ? drawMap(r.state) : '';
     $('stop-note').classList.remove('bad');
     $('stop-undo').hidden = !r.canUndo;
     $('stop-hull').innerHTML = `<b>${l.scrap} scrap</b> Hull ${Math.round((l.hp / r.maxHp) * 100)}%`;
