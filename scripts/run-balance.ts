@@ -56,6 +56,15 @@ function makeDriver(skill: Skill, rng: () => number) {
       if (skill.dodge && cutting) goal = gun ? { x: p.pos.x + dx, z: p.pos.z + dz } : { x: foe.pos.x + f.z * 2.4 - f.x, z: foe.pos.z - f.x * 2.4 - f.z };
       else if (gun && r < 7) goal = { x: p.pos.x + dx, z: p.pos.z + dz };
     }
+    // Fire and chains: back off until it is over, sideways out of a flame.
+    if (skill.dodge && ['spinwarn', 'whirl'].includes(foe.intent) && r < 6.5) {
+      goal = { x: p.pos.x + dx + f.z * 0.6 * r, z: p.pos.z + dz - f.x * 0.6 * r };
+      urgent = r < 3.8;
+    } else if (skill.dodge && ['ignite', 'burn'].includes(foe.intent) && r < 6 && dx * f.x + dz * f.z > 0) {
+      const s = lateral >= 0 ? 1 : -1;
+      goal = { x: p.pos.x + f.z * s * 4 + dx * 0.5, z: p.pos.z - f.x * s * 4 + dz * 0.5 };
+      urgent = r < 4;
+    }
     // Shoves, aim lines and the intake: step across, or run from the pull.
     const f0 = foe.intent;
     if (skill.dodge && (f0 === 'windup' || f0 === 'aimlock' || f0 === 'fire' || f0 === 'intake' || f0 === 'suck')) {
@@ -63,7 +72,7 @@ function makeDriver(skill: Skill, rng: () => number) {
       goal = { x: p.pos.x + f.z * s * 4 + dx * 0.4, z: p.pos.z - f.x * s * 4 + dz * 0.4 };
       urgent = f0 === 'suck' && r < 5;
     }
-    const nose = d.foe.rig.id === 'harvester' || d.foe.rig.id === 'bulwark';
+    const nose = ['harvester', 'bulwark', 'torch'].includes(d.foe.rig.id);
     const melee = p.actions[0]?.kind !== 'gun';
     if (skill.flank && nose && melee && !lane) {
       // Work round to a side, just outside its hull, then turn in on it.

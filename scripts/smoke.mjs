@@ -400,7 +400,10 @@ async function crowdChecks() {
   s = await visit('harvester', 'yard');
   check('the Harvester shows its two motors, not its drum', await page.locator('.foe-parts div').count() === 2);
   await leave();
-  for (const [foe, arena] of [['marksman', 'depot'], ['bruiser', 'pit'], ['bulwark', 'containers']]) {
+  s = await visit('welded', 'sawmill');
+  check('a Welder comes with a partner', s.robots.length === 3 && await inside('.foe-row, .intent') === 0);
+  await leave();
+  for (const [foe, arena] of [['marksman', 'depot'], ['bruiser', 'pit'], ['bulwark', 'containers'], ['torch', 'refinery'], ['cyclone', 'sawmill']]) {
     s = await visit(foe, arena, 700);
     check(`${foe} fights in the ${arena}`, s.enemy === foe && s.arena === arena);
     await leave();
@@ -425,7 +428,7 @@ async function garageChecks() {
       bad += await page.evaluate(() => [...document.querySelectorAll('.socket, #garage .choice')].filter((e) => e.scrollWidth > e.clientWidth).length);
     }
   }
-  check('all ten parts can be browsed', seen.size === 10, seen.size);
+  check('all thirteen parts can be browsed', seen.size === 13, seen.size);
   check('every garage view fits 640 x 360 without overlap', bad === 0, bad);
   const fit = async (slot, name) => {
     await page.tap(`[data-slot=${slot}]`);

@@ -1,5 +1,7 @@
-import { inRect, zoneState } from '../config/arenas';
-import { BRUISER_AI as BR, CANNON, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW } from '../config/tuning';
+import { TRACK, inRect, sawAt } from '../config/arenas';
+import {
+  BRUISER_AI as BR, CANNON, CYCLONE_AI as CY, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW, TORCH_AI as TO, WELDER_AI as WE,
+} from '../config/tuning';
 import { idleCommand, type Command } from './drive';
 import type { Duel } from './duel';
 import { DEG, clamp, forward, headingOf, wrapAngle, type Vec2 } from './math';
@@ -20,7 +22,10 @@ export function makeController(self: Robot): Controller {
     case 'marksman': return new MarksmanAI();
     case 'bruiser': return new BruiserAI(BR.windup, BR.whiff);
     case 'bulwark': return new BruiserAI(BR.heavyWindup, BR.heavyWhiff);
+    case 'torch': return new TorchAI();
+    case 'welder': return new WelderAI();
     case 'harvester': return new HarvesterAI();
+    case 'cyclone': return new CycloneAI();
     default: return new RammerAI();
   }
 }
@@ -32,24 +37,35 @@ export function makeController(self: Robot): Controller {
 export function steerClear(duel: Duel, self: Robot, cmd: Command): void {
   if (COMMITTED.has(self.intent) || self.boosting) return;
   const { pos } = self;
-  for (const z of duel.arena.zones) {
-    if (zoneState(z, duel.time).phase === 'idle') continue;
+  const leave = (out: Vec2) => {
+    const f = forward(self.heading);
+    cmd.move = out;
+    cmd.reverse = f.x * out.x + f.z * out.z < 0;
+  };
+  for (const t of duel.arena.tracks) {
+    // Step off the line before the saw arrives, to whichever side is nearer.
+    const near = [0.15, 0.45, 0.75].some((s) => Math.hypot(sawAt(t, duel.time + s).x - pos.x, sawAt(t, duel.time + s).z - pos.z) < TRACK.radius + self.rig.half.z + 0.15);
+    if (near) {
+      leave({ x: Math.sign(pos.x - t.x) || 1, z: 0 });
+      return;
+    }
+  }
+  const hot = duel.hotFloor();
+  for (const z of hot) {
     if (inRect(z, pos.x, pos.z, 0.8)) {
       // Out by the nearest edge.
       const dx = pos.x - z.x;
       const dz = pos.z - z.z;
       const out = z.hx - Math.abs(dx) < z.hz - Math.abs(dz) ? { x: Math.sign(dx) || 1, z: 0 } : { x: 0, z: Math.sign(dz) || 1 };
-      const f = forward(self.heading);
-      cmd.move = out;
-      cmd.reverse = f.x * out.x + f.z * out.z < 0;
+      leave(out);
       return;
     }
   }
   const mag = Math.hypot(cmd.move.x, cmd.move.z);
   if (mag < 0.05) return;
   const dir = { x: cmd.move.x / mag, z: cmd.move.z / mag };
-  for (const z of duel.arena.zones) {
-    if (zoneState(z, duel.time).phase !== 'idle' && inRect(z, pos.x + dir.x * 1.8, pos.z + dir.z * 1.8, 0.7)) {
+  for (const z of hot) {
+    if (inRect(z, pos.x + dir.x * 1.8, pos.z + dir.z * 1.8, 0.7)) {
       // Wait for it, still facing the way it wants to go.
       cmd.move = { x: dir.x * 0.001, z: dir.z * 0.001 };
       return;
@@ -72,6 +88,7 @@ export function steerClear(duel: Duel, self: Robot, cmd: Command): void {
   const wide = self.rig.half.x + 0.5;
   for (const b of duel.arena.blocks) dodge(b, Math.max(b.hx, b.hz) + wide);
   for (const b of duel.barrels) if (!b.gone) dodge(b, 0.45 + wide);
+  for (const t of duel.arena.tracks) dodge(sawAt(t, duel.time + 0.35), TRACK.radius + wide + 0.2);
   for (const r of duel.robots) if (r !== self && r.team === self.team && !r.out && !r.dead) dodge(r.pos, 2.3);
   const l = Math.hypot(x, z) || 1;
   cmd.move = { x: (x / l) * mag, z: (z / l) * mag };
@@ -491,13 +508,53 @@ export class BruiserAI implements Controller {
   }
 }
 
+/** Aim, lock, charge, stall. Both bosses fall back on it. */
+class BossCharge {
+  private state: 'aim' | 'charge' | 'stall' = 'aim';
+  private t = 0;
+  private started = 0;
+
+  begin(): void {
+    this.state = 'aim';
+    this.t = 0;
+  }
+
+  /** Returns true once it is over. */
+  step(duel: Duel, self: Robot, bearing: number, cmd: Command, dt: number): boolean {
+    this.t += dt;
+    if (this.state === 'aim') {
+      const locked = this.t >= HV.chargeWarn - HV.chargeLock;
+      self.intent = locked ? 'locked' : 'telegraph';
+      if (!locked) turnSlowly(self, bearing, cmd, 80);
+      self.chargeLine = { heading: self.heading, length: self.rig.maxSpeed * self.rig.boost.mult * self.rig.boost.duration };
+      if (this.t < HV.chargeWarn || self.boostCooldown > 0) return false;
+      cmd.boost = true;
+      this.started = duel.time;
+      self.chargeLine = null;
+      self.intent = 'charge';
+      this.state = 'charge';
+      this.t = 0;
+    } else if (this.state === 'charge') {
+      self.intent = 'charge';
+      if ((this.t > dt * 1.5 && !self.boosting) || self.lastImpactAt >= this.started) {
+        this.state = 'stall';
+        this.t = 0;
+      }
+    } else {
+      self.intent = 'recover';
+      return this.t >= HV.stall;
+    }
+    return false;
+  }
+}
+
 /** Pulls you into its drum. Losing motors narrows the pull, and near the end it starts to charge. */
 export class HarvesterAI implements Controller {
-  private state: 'stalk' | 'warn' | 'suck' | 'recover' | 'aim' | 'charge' | 'stall' | 'break' = 'stalk';
+  private state: 'stalk' | 'warn' | 'suck' | 'recover' | 'charge' | 'break' = 'stalk';
+  private charge = new BossCharge();
   private crowded = 0;
   private t = 0;
   private charged = false;
-  private chargeStart = 0;
 
   private enter(state: HarvesterAI['state']): void {
     this.state = state;
@@ -532,7 +589,8 @@ export class HarvesterAI implements Controller {
         if (!ready) break;
         const rage = self.hp / self.rig.hp < HV.rage;
         this.charged = motors === 0 || (rage && !this.charged);
-        this.enter(this.charged ? 'aim' : 'warn');
+        this.charge.begin();
+        this.enter(this.charged ? 'charge' : 'warn');
         break;
       }
       case 'break':
@@ -554,27 +612,175 @@ export class HarvesterAI implements Controller {
         self.intent = 'recover';
         if (this.t >= HV.recover) this.enter('stalk');
         break;
-      case 'aim': {
-        const locked = this.t >= HV.chargeWarn - HV.chargeLock;
-        self.intent = locked ? 'locked' : 'telegraph';
-        if (!locked) turnSlowly(self, bearing, cmd, 80);
-        self.chargeLine = { heading: self.heading, length: self.rig.maxSpeed * self.rig.boost.mult * self.rig.boost.duration };
-        if (this.t >= HV.chargeWarn && self.boostCooldown <= 0) {
-          cmd.boost = true;
-          this.chargeStart = duel.time;
-          self.chargeLine = null;
-          self.intent = 'charge';
-          this.enter('charge');
+      case 'charge':
+        if (this.charge.step(duel, self, bearing, cmd, dt)) this.enter('stalk');
+        break;
+    }
+    return cmd;
+  }
+}
+
+/** Comes close, lights up, and burns until it is too hot to go on. */
+export class TorchAI implements Controller {
+  private disarmed = new RammerAI();
+  private state: 'approach' | 'ignite' | 'burn' | 'recover' | 'break' = 'approach';
+  private t = 0;
+  private pinned = 0;
+
+  private enter(state: TorchAI['state']): void {
+    this.state = state;
+    this.t = 0;
+  }
+
+  think(duel: Duel, self: Robot, foe: Target, dt: number): Command {
+    this.t += dt;
+    const cmd = idleCommand();
+    const nozzle = self.find('flamer');
+    if (!nozzle) return this.disarmed.think(duel, self, foe, dt);
+    const range = dist(self.pos, foe.pos);
+    const bearing = bearingTo(self, foe.pos);
+    switch (this.state) {
+      case 'approach':
+        self.intent = 'approach';
+        // Someone at its side or on its nose: make room before trying again.
+        this.pinned = range < 3.2 && Math.abs(bearing) > 40 * DEG ? this.pinned + dt : 0;
+        if (this.pinned > TO.patience) {
+          this.pinned = 0;
+          this.enter('break');
+          break;
         }
+        driveTo(self, clampInside({ x: foe.pos.x + foe.vel.x * 0.3, z: foe.pos.z + foe.vel.z * 0.3 }, 1, duel.zone), cmd, range < 2.8 ? 0.15 : 1);
+        if (duel.time < TO.openingGrace) break;
+        if (range < TO.range && Math.abs(bearing) < 24 * DEG && self.stagger <= 0 && nozzle.reload <= 0 && duel.clear(self.pos, foe.pos) && duel.mayAttack(self)) this.enter('ignite');
+        else if (range > 6 && Math.abs(bearing) < 0.15 && self.boostCooldown <= 0 && duel.clear(self.pos, foe.pos)) cmd.boost = true;
+        break;
+      case 'break':
+        breakAway(duel, self, foe, cmd);
+        if (this.t >= TO.breakTime) this.enter('approach');
+        break;
+      case 'ignite':
+        self.intent = 'ignite';
+        turnSlowly(self, bearing, cmd, TO.turnDeg, 0.2);
+        if (this.t >= TO.ignite) this.enter('burn');
+        break;
+      case 'burn':
+        self.intent = 'burn';
+        cmd.hold = true;
+        turnSlowly(self, bearing, cmd, TO.turnDeg, range > 2.6 ? TO.creep : 0.2);
+        if (nozzle.reload > 0) this.enter('recover');
+        break;
+      case 'recover':
+        self.intent = 'recover';
+        if (nozzle.reload <= 0) this.enter('approach');
+        break;
+    }
+    return cmd;
+  }
+}
+
+/** Keeps its partner between itself and you, and patches it up. On its own, it rams. */
+export class WelderAI implements Controller {
+  private alone = new RammerAI();
+
+  think(duel: Duel, self: Robot, foe: Target, dt: number): Command {
+    const arm = self.find('repair');
+    const partner = duel.robots.filter((r) => r !== self && r.team === self.team && !r.dead && !r.out)
+      .sort((a, b) => dist(a.pos, self.pos) - dist(b.pos, self.pos))[0];
+    if (!arm || !partner) return this.alone.think(duel, self, foe, dt);
+    const cmd = idleCommand();
+    if (dist(self.pos, foe.pos) < WE.fear) {
+      breakAway(duel, self, foe, cmd);
+      if (self.boostCooldown <= 0 && !cmd.reverse) cmd.boost = true;
+    } else {
+      const l = dist(partner.pos, foe.pos) || 1;
+      const goal = clampInside({
+        x: partner.pos.x + ((partner.pos.x - foe.pos.x) / l) * WE.behind, z: partner.pos.z + ((partner.pos.z - foe.pos.z) / l) * WE.behind,
+      }, 1.6, duel.zone);
+      const far = dist(self.pos, goal);
+      driveTo(self, goal, cmd, far < 0.8 ? 0.001 : Math.min(1, 0.3 + far / 4), true);
+    }
+    self.intent = arm.biting ? 'mend' : 'reposition';
+    return cmd;
+  }
+}
+
+/** Spins itself up and drifts after you. Something solid in the way ends that early. */
+export class CycloneAI implements Controller {
+  private state: 'stalk' | 'warn' | 'whirl' | 'dizzy' | 'charge' | 'break' = 'stalk';
+  private charge = new BossCharge();
+  private t = 0;
+  private rest = 0;
+  private crowded = 0;
+  private charged = false;
+  private lunged = false;
+
+  private enter(state: CycloneAI['state']): void {
+    this.state = state;
+    this.t = 0;
+  }
+
+  private stop(rest: number): void {
+    this.rest = rest;
+    this.enter('dizzy');
+  }
+
+  think(duel: Duel, self: Robot, foe: Target, dt: number): Command {
+    this.t += dt;
+    const cmd = idleCommand();
+    const rotors = self.parts.filter((p) => p.part === 'rotor' && p.intact).length;
+    const range = dist(self.pos, foe.pos);
+    const bearing = bearingTo(self, foe.pos);
+    const enraged = self.hp / self.rig.hp < HV.rage;
+    const spinning = rotors > 0 && (this.state === 'warn' || this.state === 'whirl');
+    self.chargeLine = null;
+    self.whirl = spinning ? { on: this.state === 'whirl', radius: rotors === 2 ? CY.radius : CY.brokenRadius, damage: CY.damage } : null;
+
+    switch (this.state) {
+      case 'stalk': {
+        self.intent = 'approach';
+        driveTo(self, clampInside(foe.pos, 1.6, duel.zone), cmd, range > 4.5 ? 1 : 0.3);
+        // Without its chains it has to make room for a run-up.
+        this.crowded = !rotors && range < 3.8 ? this.crowded + dt : 0;
+        if (this.crowded > HV.patience) {
+          this.crowded = 0;
+          this.enter('break');
+          break;
+        }
+        const aimed = Math.abs(bearing) < 18 * DEG && duel.clear(self.pos, foe.pos);
+        const next = !rotors || (enraged && !this.charged) ? 'charge' : 'warn';
+        if (duel.time < CY.openingGrace || this.t < CY.wait || range > CY.startRange || (next === 'charge' && !aimed) || !duel.mayAttack(self)) break;
+        this.charged = next === 'charge';
+        this.charge.begin();
+        this.enter(next);
         break;
       }
-      case 'charge':
-        self.intent = 'charge';
-        if ((this.t > dt * 1.5 && !self.boosting) || self.lastImpactAt >= this.chargeStart) this.enter('stall');
+      case 'break':
+        breakAway(duel, self, foe, cmd);
+        if (this.t >= HV.breakTime) this.enter('stalk');
         break;
-      case 'stall':
+      case 'warn':
+        self.intent = 'spinwarn';
+        this.lunged = false;
+        turnSlowly(self, bearing, cmd, 120);
+        if (!rotors) this.stop(CY.dizzy);
+        else if (this.t >= CY.warn) this.enter('whirl');
+        break;
+      case 'whirl':
+        self.intent = 'whirl';
+        turnSlowly(self, bearing, cmd, CY.turnDeg, 1);
+        if (enraged && !this.lunged && this.t > CY.lungeAt && self.boostCooldown <= 0 && Math.abs(bearing) < 0.5) {
+          this.lunged = true;
+          cmd.boost = true;
+        }
+        if (self.wall && this.t > 0.35) this.stop(CY.crashed);
+        else if (!rotors || this.t >= CY.whirl) this.stop(CY.dizzy);
+        break;
+      case 'dizzy':
         self.intent = 'recover';
-        if (this.t >= HV.stall) this.enter('stalk');
+        if (this.t >= this.rest) this.enter('stalk');
+        break;
+      case 'charge':
+        if (this.charge.step(duel, self, bearing, cmd, dt)) this.enter('stalk');
         break;
     }
     return cmd;

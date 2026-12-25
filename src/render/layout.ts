@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BARREL, zoneState, type ArenaDef, type Rect, type ZoneDef } from '../config/arenas';
+import { BARREL, OIL, TRACK, sawAt, zoneState, type ArenaDef, type Rect, type ZoneDef } from '../config/arenas';
 import { ARENA } from '../config/tuning';
 import type { Duel } from '../sim/duel';
 import { wallRing } from './arena';
@@ -42,6 +42,40 @@ function zonePatch(z: ZoneDef) {
     a = max(a, uLive * .75);
     gl_FragColor = vec4(mix(col, vec3(.08), (1. - hatch) * rim * .7), a);`,
   { uWarn: { value: 0 }, uLive: { value: 0 } });
+}
+
+/** A dark pool that shines a little, warms at the edge once lit, and glows while it burns. */
+function slickPatch(r: Rect) {
+  return patch(r, 0.032, `
+    vec2 q = abs(vP) / uHalf;
+    float e = 1. - pow(pow(q.x, 4.) + pow(q.y, 4.), .25);
+    e += .025 * sin(vP.x * 5. + vP.y * 3.) + .025 * sin(vP.y * 6. - vP.x * 2.);
+    float body = smoothstep(0., .05, e);
+    float sheen = .5 + .5 * sin(vP.x * 1.7 + vP.y * 2.3 + sin(vP.x * 2.1 + uTime * .4) * 1.4);
+    vec3 col = mix(vec3(.035,.04,.05), vec3(.16,.13,.24), sheen * .55) + vec3(.05,.10,.11) * smoothstep(.75, 1., sheen);
+    float rim = body * (1. - smoothstep(.05, .13, e));
+    col = mix(col, vec3(.42,.46,.50), rim * .5);
+    float hot = smoothstep(uWarn, uWarn - .15, e * 1.2) * step(.001, uWarn);
+    col = mix(col, vec3(1.,.5,.06), hot);
+    float lick = sin(vP.x * 4.1 + uTime * 7. + sin(vP.y * 3.3 - uTime * 5.) * 1.6) * sin(vP.y * 4.7 - uTime * 9. + sin(vP.x * 2.9) * 1.4);
+    col = mix(col, mix(vec3(.92,.22,.03), vec3(1.,.82,.3), smoothstep(-.35, .8, lick + e * .5)), uLive);
+    gl_FragColor = vec4(col, body * mix(.9, .3, uFlow));`,
+  { uWarn: { value: 0 }, uLive: { value: 0 }, uFlow: { value: 0 } });
+}
+
+function floorSaw(): THREE.BufferGeometry {
+  const k = new Kit();
+  const r = TRACK.radius;
+  k.cyl(r * 0.86, r * 0.86, 0.07, 0xb9c2c7, { at: [0, 0.3, 0] }, 20);
+  k.cyl(r * 0.45, r * 0.45, 0.09, 0xc4261a, { at: [0, 0.31, 0] }, 12);
+  k.cyl(0.12, 0.12, 0.34, 0x3c4348, { at: [0, 0.22, 0] }, 8);
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    k.box([0.2, 0.07, 0.16], 0xf2f6f7, { at: [Math.sin(a) * r * 0.88, 0.3, Math.cos(a) * r * 0.88], rot: [0, a + 0.7, 0] });
+  }
+  // Spokes, so the spin can be seen.
+  for (let i = 0; i < 3; i++) k.box([r * 1.5, 0.08, 0.09], 0x59636a, { at: [0, 0.315, 0], rot: [0, (i / 3) * Math.PI, 0] });
+  return k.build();
 }
 
 function container(b: Rect, color: number, k: Kit): void {
@@ -180,6 +214,24 @@ export function buildLayout(def: ArenaDef, nearWall: THREE.Material): Layout {
     return { ...p, speed: Math.abs(b.vz || b.vx) * 0.8 };
   });
 
+  const slicks = def.slicks.map((s) => {
+    const p = slickPatch(s);
+    group.add(p.mesh);
+    own.push(p.mesh.geometry, p.mesh.material);
+    return { s, p, spit: 0 };
+  });
+
+  const saws = def.tracks.map((t) => {
+    const slot = patch({ x: t.x, z: (t.z0 + t.z1) / 2, hx: 0.42, hz: (t.z1 - t.z0) / 2 + 0.7 }, 0.031, `
+      float x = abs(vP.x) / uHalf.x;
+      float hatch = step(.5, fract((vP.x + vP.y) * 1.1));
+      vec3 col = mix(vec3(.05,.055,.06), mix(vec3(.07), vec3(.85,.62,.12), hatch), step(.62, x));
+      gl_FragColor = vec4(col, .92);`, {});
+    group.add(slot.mesh);
+    own.push(slot.mesh.geometry, slot.mesh.material);
+    return { t, blade: add(floorSaw(), solid()), spit: 0 };
+  });
+
   const zones = def.zones.map((z) => {
     const p = zonePatch(z);
     group.add(p.mesh);
@@ -209,6 +261,33 @@ export function buildLayout(def: ArenaDef, nearWall: THREE.Material): Layout {
       });
       // The belt runs on the fight's clock, so it stops with a pause.
       for (const b of belts) b.uniforms.uTime.value = (clock * b.speed) % 1;
+      for (const v of slicks.keys()) {
+        const { s, p } = slicks[v]!;
+        const state = duel.slicks[v]!;
+        p.uniforms.uTime.value = clock;
+        p.uniforms.uWarn.value = state.catch > 0 ? 0.1 + 1.2 * (1 - state.catch / OIL.catch) : 0;
+        p.uniforms.uLive.value = state.burn > 0 ? 1 : 0;
+        p.uniforms.uFlow.value = state.rest / OIL.rest;
+        if ((state.burn <= 0 && state.catch <= 0) || dt <= 0) continue;
+        const pool = slicks[v]!;
+        pool.spit -= dt;
+        while (pool.spit <= 0) {
+          pool.spit += (state.burn > 0 ? 0.011 : 0.05) / fx.density;
+          fx.puff(s.x + (Math.random() * 2 - 1) * s.hx * 0.86, 0.25, s.z + (Math.random() * 2 - 1) * s.hz * 0.86, {
+            color: Math.random() < 0.4 ? 0xffe08a : 0xff6a1f, size: state.burn > 0 ? 1 : 0.4, life: 0.42, vy: 4.2, alpha: 0.85, grow: 0.5,
+          });
+        }
+      }
+      for (const v of saws) {
+        const at = sawAt(v.t, duel.time);
+        v.blade.position.set(at.x, 0, at.z);
+        v.blade.rotation.y -= dt * 22;
+        v.spit -= dt;
+        if (dt > 0 && v.spit <= 0) {
+          v.spit = 0.07;
+          fx.spark({ x: at.x, z: at.z - Math.sign(at.vz) * 0.5 }, { x: 0, z: -Math.sign(at.vz) }, 1, 5, 0.25);
+        }
+      }
       for (const v of zones) {
         const s = duel.phase === 'countdown' ? { phase: 'idle' as const, t: 0 } : zoneState(v.z, duel.time);
         v.p.uniforms.uWarn.value = s.phase === 'warn' ? Math.max(0.05, s.t) : 0;

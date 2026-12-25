@@ -1,8 +1,8 @@
 import {
-  ARENA, BLADE, BODY, BOOST_BUFFER, CANNON, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
+  ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, CANNON, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
   type PlayerRigId, type RigDef,
 } from '../config/tuning';
-import { ARENAS, BARREL, PRESS, SPIKED_WALL, VENT, inRect, zoneState, type ArenaDef, type ArenaId } from '../config/arenas';
+import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
 import { MOD_RULES, type ModId } from '../config/mods';
 import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { makeController, steerClear, type Controller, type Target } from './ai';
@@ -15,10 +15,13 @@ import {
 } from './rules';
 
 export type WeaponId = 'blade' | 'spikes' | 'saw' | 'cannon' | 'piston' | 'mine' | 'arc' | 'body' | 'wall' | 'zone'
-  | 'drum' | 'rebound' | 'press' | 'fire' | 'barrel';
+  | 'drum' | 'rebound' | 'press' | 'fire' | 'barrel' | 'flame' | 'flail' | 'oil' | 'track';
 
 /** Hits by touch, which are what charges an arc coil. The arc itself is not one, so it can never feed itself. */
-const CONTACT_HITS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes', 'saw', 'piston', 'body']);
+const CONTACT_HITS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes', 'saw', 'piston', 'body', 'flail']);
+
+/** Heat and pressure from above do not care which side is armoured. */
+const THROUGH_PLATE: ReadonlySet<WeaponId> = new Set<WeaponId>(['zone', 'press', 'fire', 'oil', 'flame']);
 
 export interface HitInfo {
   /** Robot number. The player is always 0. */
@@ -63,6 +66,10 @@ export type SimEvent =
   | { type: 'slam'; zone: number }
   | { type: 'fuse'; at: Vec2 }
   | { type: 'mod'; mod: ModId; at: Vec2 }
+  | { type: 'flame'; robot: number }
+  | { type: 'whirl'; robot: number }
+  | { type: 'mend'; from: Vec2; to: Vec2 }
+  | { type: 'oilLit'; at: Vec2 }
   | { type: 'chainCap'; root: number }
   | { type: 'overtime' }
   | { type: 'ko'; robot: number }
@@ -74,6 +81,9 @@ export interface Projectile { id: number; owner: number; pos: Vec2; prev: Vec2; 
 export interface Mine { id: number; owner: number; pos: Vec2; age: number; beacon?: number }
 
 export interface Barrel { x: number; z: number; /** Seconds of fuse left, or null while quiet. */ fuse: number | null; gone: boolean; by: number | null }
+
+/** Oil on the floor: about to burn, burning, or seeping back. */
+export interface Slick { catch: number; burn: number; rest: number; by: number | null }
 
 export interface WeaponTally { hits: number; damage: number }
 
@@ -141,6 +151,7 @@ export class Duel {
   readonly mods: ReadonlySet<ModId>;
   readonly freeForAll: boolean;
   barrels: Barrel[];
+  slicks: Slick[];
   /** Longer fights reach overtime later. */
   readonly extraTime: number;
 
@@ -170,6 +181,7 @@ export class Duel {
     this.physics = new PhysicsWorld(this.arena);
     this.mods = new Set(options.mods ?? []);
     this.barrels = this.arena.barrels.map((b) => ({ ...b, fuse: null, gone: false, by: null }));
+    this.slicks = this.arena.slicks.map(() => ({ catch: 0, burn: 0, rest: 0, by: null }));
     this.zoneCycle = this.arena.zones.map(() => -1);
     this.attackers = options.attackers ?? CROWD.attackers;
 
@@ -179,7 +191,7 @@ export class Duel {
       parts: options.salvage ? options.enemyParts ?? ENEMY_LOADOUTS[foeId][0]! : [],
     }];
     this.freeForAll = !!options.freeForAll && specs.length > 1;
-    this.extraTime = CROWD.extraTime * (specs.length - 1) + (specs.some((e) => e.id === 'harvester') ? CROWD.bossTime : 0);
+    this.extraTime = CROWD.extraTime * (specs.length - 1) + (specs.some((e) => BOSSES.includes(e.id)) ? CROWD.bossTime : 0);
 
     const make = (rig: RigDef, index: number, at: Vec2, fittings: Fitting[], breakable: boolean) => {
       const k = this.arena.scale;
@@ -300,7 +312,8 @@ export class Duel {
     // Contact speed is sampled here, before the solver removes it.
     const before: Vec2[] = this.robots.map(() => ({ x: 0, z: 0 }));
     for (const r of playing) {
-      const v = stepDrive({ ...r, vx: r.vel.x, vz: r.vel.z, boosting: r.boosting }, commands[r.index]!, r.rig, dt);
+      const v = stepDrive({ ...r, vx: r.vel.x, vz: r.vel.z, boosting: r.boosting, slip: r.slip }, commands[r.index]!, r.rig, dt);
+      r.slip = this.arena.slicks.some((s) => inRect(s, r.pos.x, r.pos.z));
       const belt = this.arena.belts.find((b) => inRect(b, r.pos.x, r.pos.z));
       r.carry = belt ? { x: belt.vx, z: belt.vz } : { x: 0, z: 0 };
       const world = { x: v.vx + r.carry.x, z: v.vz + r.carry.z };
@@ -314,10 +327,13 @@ export class Duel {
     for (const r of playing) this.resolveWallContact(r, before[r.index]!, live);
     for (const r of playing) this.stepParts(r, live, dt);
     for (const r of playing) this.stepIntake(r, live, dt);
+    if (live) for (const r of playing) this.stepWhirl(r);
     this.stepProjectiles(live, dt);
     this.stepMines(live, dt);
     this.stepBarrels(playing, before, live, dt);
     if (live) this.stepZones(playing);
+    this.stepSlicks(playing, live, dt);
+    if (live) this.stepTracks(playing);
 
     if (live) {
       this.stepOvertime(dt);
@@ -360,6 +376,7 @@ export class Duel {
     r.wallCooldown = down(r.wallCooldown);
     r.stun = down(r.stun);
     r.burn = down(r.burn);
+    r.sawn = down(r.sawn);
     if (r.launched && (r.launched.left -= dt) <= 0) r.launched = null;
     for (const p of r.parts) {
       p.cooldown = down(p.cooldown);
@@ -400,6 +417,10 @@ export class Duel {
       this.stepGun(r, p, input);
       return;
     }
+    if (p.part === 'flamer') {
+      p.held = input.hold;
+      return;
+    }
     if (p.buffer <= 0 || p.cooldown > 1e-6) return;
     p.buffer = 0;
     if (p.part === 'magnet' && this.gap(r) > MAGNET.range) {
@@ -409,7 +430,7 @@ export class Duel {
     p.active = 0;
     p.landed = false;
     p.struck = [];
-    p.cooldown = p.part === 'swing' ? BLADE.cooldown : p.part === 'piston' ? SHOVE.cooldown : MAGNET.cooldown;
+    p.cooldown = p.part === 'swing' ? BLADE.cooldown : p.part === 'piston' ? SHOVE.cooldown : p.part === 'flail' ? FLAIL.cooldown : MAGNET.cooldown;
     if (p.part === 'swing') this.events.push({ type: 'slash', robot: r.index });
     if (p.part === 'magnet') this.events.push({ type: 'pull', robot: r.index });
   }
@@ -630,7 +651,107 @@ export class Duel {
       else if (p.part === 'saw' || p.part === 'drum') this.stepSaw(r, p, live);
       else if (p.part === 'piston') this.stepShove(r, p, live, dt);
       else if (p.part === 'magnet') this.stepMagnet(r, p, live, dt);
+      else if (p.part === 'flamer') this.stepFlame(r, p, live, dt);
+      else if (p.part === 'flail') this.stepFlail(r, p, live, dt);
+      else if (p.part === 'repair') this.stepRepair(r, p, live, dt);
     }
+  }
+
+  /** Where a flame leaves the nozzle, and which way it points. */
+  static nozzle(r: Robot, mount: Mount): Vec2 & { heading: number } {
+    const o = mountOffset(r.rig, mount);
+    const f = forward(r.heading);
+    const [x, z] = [o.x + o.nx * 0.4, o.z + o.nz * 0.4];
+    return { x: r.pos.x + f.x * z + f.z * x, z: r.pos.z + f.z * z - f.x * x, heading: r.heading + MOUNT_YAW[mount] };
+  }
+
+  /** Burns everything in a short cone for as long as it is held, until it gets too hot. */
+  private stepFlame(r: Robot, p: RobotPart, live: boolean, dt: number): void {
+    p.biting = live && p.held && p.reload <= 0 && !r.dead && r.stun <= 0;
+    if (!p.biting) {
+      p.heat = p.reload > 0 ? p.reload / FLAME.cool : Math.max(0, p.heat - dt / FLAME.cool);
+      return;
+    }
+    p.heat = Math.min(1, p.heat + dt / FLAME.burn);
+    if (p.heat >= 1) {
+      p.reload = FLAME.cool;
+      this.events.push({ type: 'reload', robot: r.index });
+    }
+    if (p.cooldown > SIM.dt / 2) return;
+    p.cooldown = FLAME.interval;
+    this.events.push({ type: 'flame', robot: r.index });
+    const from = Duel.nozzle(r, p.mount);
+    const inCone = (at: Vec2, gap: number, size: number) => gap <= FLAME.range && (gap < 0.2
+      || Math.abs(wrapAngle(headingOf(at.x - from.x, at.z - from.z) - from.heading)) <= FLAME.halfDeg * DEG + Math.atan2(size, gap + size));
+    for (const foe of this.hostiles(r)) {
+      if (!inCone(foe.pos, Math.max(0, footprintGap(from, foe.pos, foe.heading, foe.rig.half)), 0.8) || !this.clear(r.pos, foe.pos)) continue;
+      const at = this.facingPoint(r, foe);
+      const l = Math.hypot(foe.pos.x - r.pos.x, foe.pos.z - r.pos.z) || 1;
+      this.damage(foe, r.index, 'flame', r.index === 0 ? FLAME.damage : TORCH_AI.damage, at,
+        { x: (foe.pos.x - r.pos.x) / l, z: (foe.pos.z - r.pos.z) / l }, 0, { part: foe.partAt(hitSide(foe.pos, foe.heading, at)) });
+    }
+    this.barrels.forEach((b, i) => {
+      if (inCone(b, Math.hypot(b.x - from.x, b.z - from.z) - BARREL.radius, BARREL.radius)) this.light(i, r.index);
+    });
+    const tip = { x: from.x + Math.sin(from.heading) * FLAME.range * 0.6, z: from.z + Math.cos(from.heading) * FLAME.range * 0.6 };
+    this.arena.slicks.forEach((s, i) => {
+      if (rectGap(s, from.x, from.z) === 0 || rectGap(s, tip.x, tip.z) < 0.5) this.lightOil(i, r.index);
+    });
+  }
+
+  private stepFlail(r: Robot, p: RobotPart, live: boolean, dt: number): void {
+    if (p.active < 0) return;
+    p.active += dt;
+    const over = p.active >= FLAIL.windup + FLAIL.duration || r.dead || !live;
+    r.whirl = over ? null : { on: p.active >= FLAIL.windup, radius: FLAIL.radius, damage: FLAIL.damage };
+    if (over) p.active = -1;
+  }
+
+  /** Whatever stands within reach of the chains is hit once per turn of them. */
+  private stepWhirl(r: Robot): void {
+    if (!r.whirl?.on || r.dead) return;
+    const { radius, damage } = r.whirl;
+    if (this.time >= (r.whirlNext[r.index] ?? 0)) {
+      r.whirlNext[r.index] = this.time + FLAIL.interval;
+      this.events.push({ type: 'whirl', robot: r.index });
+    }
+    for (const foe of this.hostiles(r)) {
+      if (this.time < (r.whirlNext[foe.index] ?? 0) || footprintGap(r.pos, foe.pos, foe.heading, foe.rig.half) > radius || !this.clear(r.pos, foe.pos)) continue;
+      r.whirlNext[foe.index] = this.time + FLAIL.interval;
+      const l = Math.hypot(foe.pos.x - r.pos.x, foe.pos.z - r.pos.z) || 1;
+      const dir = { x: (foe.pos.x - r.pos.x) / l, z: (foe.pos.z - r.pos.z) / l };
+      const at = this.facingPoint(r, foe);
+      this.damage(foe, r.index, 'flail', damage, at, dir, 0, { part: foe.partAt(hitSide(foe.pos, foe.heading, at)) });
+      this.pushRobot(foe, dir, FLAIL.push * clamp(10 / foe.rig.mass, 0.5, 1.3));
+      foe.stagger = Math.max(foe.stagger, FLAIL.stagger);
+    }
+    this.barrels.forEach((b, i) => {
+      if (Math.hypot(b.x - r.pos.x, b.z - r.pos.z) < radius) this.light(i, r.index);
+    });
+  }
+
+  /** Who a repair arm would work on: the worst-off partner in reach, or itself when it has none. */
+  patient(r: Robot): Robot | null {
+    const friends = this.robots.filter((o) => o !== r && o.team === r.team && !o.dead && !o.out);
+    if (!friends.length) return r;
+    return friends.filter((o) => o.hp < o.rig.hp && Math.hypot(o.pos.x - r.pos.x, o.pos.z - r.pos.z) <= REPAIR.range && this.clear(r.pos, o.pos))
+      .sort((a, b) => a.hp / a.rig.hp - b.hp / b.rig.hp)[0] ?? null;
+  }
+
+  private stepRepair(r: Robot, p: RobotPart, live: boolean, dt: number): void {
+    p.biting = false;
+    if (!live || r.dead || r.stun > 0) return;
+    const who = this.patient(r);
+    if (!who || who.hp >= who.rig.hp) return;
+    const self = who === r;
+    if (this.time - r.hurtAt < (self ? REPAIR.wait : REPAIR.allyPause) || (self && r.mended >= REPAIR.max)) return;
+    p.biting = true;
+    const amount = Math.min((self ? REPAIR.rate : REPAIR.allyRate) * dt, who.rig.hp - who.hp);
+    who.hp += amount;
+    if (self) r.mended += amount;
+    if (p.cooldown > 0) return;
+    p.cooldown = 0.4;
+    this.events.push({ type: 'mend', from: { ...r.pos }, to: { ...who.pos } });
   }
 
   /**
@@ -795,6 +916,7 @@ export class Duel {
       const l = Math.hypot(dx, dz) || 1;
       const dir = { x: -dx / l, z: -dz / l };
       this.events.push({ type: 'blast', at: m.pos });
+      this.lightOilNear(m.pos, 1, m.owner);
       this.damage(target, m.owner, 'mine', MINE.damage, m.pos, dir, 0);
       this.pushRobot(target, dir, MINE.push * clamp(10 / target.rig.mass, 0.6, 1.3));
       target.boostLeft = 0;
@@ -864,6 +986,7 @@ export class Duel {
       this.physics.removeBarrel(i);
       const at = { x: b.x, z: b.z };
       this.events.push({ type: 'blast', at });
+      this.lightOilNear(at, BARREL.blast, b.by);
       this.barrels.forEach((o, j) => {
         if (Math.hypot(o.x - b.x, o.z - b.z) < BARREL.blast + 0.6) this.light(j, b.by);
       });
@@ -881,6 +1004,67 @@ export class Duel {
         r.lastImpactAt = this.time;
       }
     });
+  }
+
+  private lightOil(index: number, by: number | null): void {
+    const s = this.slicks[index]!;
+    if (s.catch > 0 || s.burn > 0 || s.rest > 0) return;
+    s.catch = OIL.catch;
+    s.by = by;
+    const { x, z } = this.arena.slicks[index]!;
+    this.events.push({ type: 'oilLit', at: { x, z } });
+  }
+
+  private lightOilNear(at: Vec2, reach: number, by: number | null): void {
+    this.arena.slicks.forEach((s, i) => {
+      if (rectGap(s, at.x, at.z) <= reach) this.lightOil(i, by);
+    });
+  }
+
+  private stepSlicks(playing: Robot[], live: boolean, dt: number): void {
+    this.slicks.forEach((s, i) => {
+      if (s.rest > 0) s.rest = Math.max(0, s.rest - dt);
+      else if (s.catch > 0) {
+        s.catch -= dt;
+        if (s.catch <= 0) s.burn = OIL.burn;
+      } else if (s.burn > 0) {
+        s.burn -= dt;
+        if (s.burn <= 0) s.rest = OIL.rest;
+        if (!live) return;
+        for (const r of playing) {
+          if (r.dead || r.burn > SIM.dt / 2 || !inRect(this.arena.slicks[i]!, r.pos.x, r.pos.z, 0.3)) continue;
+          r.burn = OIL.interval;
+          this.damage(r, s.by === r.index ? null : s.by, 'oil', OIL.damage, { ...r.pos }, { x: 0, z: -1 }, 0);
+        }
+      }
+    });
+  }
+
+  private stepTracks(playing: Robot[]): void {
+    for (const t of this.arena.tracks) {
+      const saw = sawAt(t, this.time);
+      for (const r of playing) {
+        if (r.dead || r.sawn > 0 || footprintGap(saw, r.pos, r.heading, r.rig.half) > TRACK.radius) continue;
+        r.sawn = TRACK.cooldown;
+        // Thrown to the side it stands on, and carried a little the way the saw runs.
+        const x = Math.sign(r.pos.x - t.x) || 1;
+        const l = Math.hypot(1, 0.5);
+        const dir = { x: x / l, z: (Math.sign(saw.vz) * 0.5) / l };
+        this.damage(r, null, 'track', TRACK.damage, { x: saw.x + x * TRACK.radius * 0.8, z: saw.z }, dir, 0);
+        this.pushRobot(r, dir, TRACK.push * clamp(10 / r.rig.mass, 0.6, 1.3));
+        r.boostLeft = 0;
+        r.stagger = Math.max(r.stagger, TRACK.stagger);
+        r.lastImpactAt = this.time;
+      }
+    }
+  }
+
+  /** Floor that hurts now or is about to, the same for every driver. */
+  hotFloor(): Rect[] {
+    return [
+      ...this.arena.zones.filter((z) => zoneState(z, this.time).phase !== 'idle'),
+      ...this.arena.slicks.filter((_, i) => this.slicks[i]!.catch > 0 || this.slicks[i]!.burn > 0),
+    ];
   }
 
   /** Presses strike once per slam. Vents burn in fixed ticks. */
@@ -1010,7 +1194,7 @@ export class Duel {
     target.stun = MOD_RULES.stall;
     target.boostLeft = 0;
     target.intent = 'recover';
-    target.chargeLine = target.intake = null;
+    target.chargeLine = target.intake = target.whirl = null;
     target.lastImpactAt = this.time;
     for (const p of target.parts) if (p.intact) p.durability = Infinity;
     this.events.push({ type: 'mod', mod: 'clamp', at: { ...target.pos } });
@@ -1044,7 +1228,7 @@ export class Duel {
       part.durability -= amount;
       amount *= PART_RULES.passThrough;
     }
-    const everywhere = weapon === 'zone' || weapon === 'press' || weapon === 'fire';
+    const everywhere = THROUGH_PLATE.has(weapon);
     const plating = everywhere ? 0 : target.rig.armor?.[side] ?? 0;
     amount *= 1 - plating;
     if (!everywhere && target.partAt(side)?.part === 'plate') amount *= 1 - PART_RULES.plateReduction;
@@ -1062,6 +1246,7 @@ export class Duel {
     }
     if (target.hp > 0 && target.hp - amount <= 1e-6) this.finalHit[who] = hit;
     target.hp = target.hp - amount <= 1e-6 ? 0 : target.hp - amount;
+    target.hurtAt = this.time;
     this.lastHit = hit;
     return hit;
   }
@@ -1085,7 +1270,7 @@ export class Duel {
       // The fight goes on, so the wreck leaves the floor.
       r.out = true;
       r.intent = 'idle';
-      r.chargeLine = r.intake = null;
+      r.chargeLine = r.intake = r.whirl = null;
       this.physics.retire(r.hull);
     }
   }
@@ -1098,7 +1283,7 @@ export class Duel {
     this.phase = 'ko';
     this.koTime = 0;
     for (const r of this.robots) {
-      r.chargeLine = r.intake = null;
+      r.chargeLine = r.intake = r.whirl = null;
       r.intent = 'idle';
       for (const p of r.parts) p.aiming = false;
     }

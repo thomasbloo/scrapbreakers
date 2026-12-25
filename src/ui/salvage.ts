@@ -39,7 +39,7 @@ export class SalvageScreen {
     const r = this.run!;
     const { state, loadout } = r;
     const best = r.recommend();
-    $('salvage-title').textContent = `${encounterName(r.encounter)} down`;
+    $('salvage-title').textContent = r.encounter.foes.length === 1 ? `${encounterName(r.encounter)} down` : r.encounter.foes.length === 2 ? 'Both down' : 'All three down';
     $('salvage-sub').textContent = `Earned ${RUN.payout[r.encounter.tier]} scrap. Take one thing too.`;
 
     const list = $('offers');

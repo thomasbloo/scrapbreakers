@@ -4,7 +4,7 @@ import { ARENAS } from '../src/config/arenas';
 import { MODS, MOD_IDS, MOD_RULES } from '../src/config/mods';
 import { PARTS, PART_IDS, PART_RULES, STOCK, powerUsed, type PartId } from '../src/config/parts';
 import { RUN, THREAT } from '../src/config/run';
-import { PLAYER_RIGS, RIGS } from '../src/config/tuning';
+import { BOSSES, PLAYER_RIGS, RIGS } from '../src/config/tuning';
 import { encountersFor, specsFor } from '../src/run/encounters';
 import { sellFitted, sellSpare, takeOff } from '../src/run/garage';
 import { Run, type FightReport } from '../src/run/run';
@@ -43,13 +43,33 @@ describe('route', () => {
     for (let seed = 0; seed < 30; seed++) {
       const ids = (n: number) => encountersFor(seed, n).map((e) => e.foes.map((f) => f.id));
       expect(ids(1)).toEqual([['rammer']]);
-      expect(ids(2)).toEqual([['sidewinder'], ['marksman']]);
-      expect(ids(3)).toEqual([['drone', 'drone'], ['mauler']]);
+      expect(ids(2)).toHaveLength(2);
+      expect(new Set(ids(2).flat()).size).toBe(2);
+      for (const [id] of ids(2)) expect(['sidewinder', 'marksman', 'torch']).toContain(id);
+      expect(ids(3)[0]).toEqual(['drone', 'drone']);
+      expect([['mauler'], ['rammer', 'welder']]).toContainEqual(ids(3)[1]);
       expect(encountersFor(seed, 4)).toMatchObject([{ arena: 'pit', foes: [{ id: 'bruiser' }] }]);
-      expect(encountersFor(seed, 5)).toMatchObject([{ freeForAll: true, tier: 'standard' }, { tier: 'elite', foes: [{ id: 'bulwark' }] }]);
-      expect(ids(6)).toEqual([['harvester']]);
+      expect(encountersFor(seed, 5)).toMatchObject([{ freeForAll: true, tier: 'standard' }, { tier: 'elite' }]);
+      expect([['bulwark'], ['bruiser', 'welder']]).toContainEqual(ids(5)[1]);
+      expect([['harvester'], ['cyclone']]).toContainEqual(ids(6)[0]);
       expect(encountersFor(seed, 5)[0]!.foes).toHaveLength(2);
     }
+  });
+
+  it('everything new turns up, and a Welder always has a partner', () => {
+    const met = new Set<string>();
+    for (let seed = 0; seed < 40; seed++) {
+      for (let n = 1; n < 20; n++) {
+        for (const e of encountersFor(seed, n)) {
+          e.foes.forEach((f) => met.add(f.id));
+          met.add(e.arena);
+          const welders = e.foes.filter((f) => f.id === 'welder').length;
+          expect(welders).toBeLessThanOrEqual(1);
+          if (welders) expect(e.foes.length > 1 && !e.freeForAll).toBe(true);
+        }
+      }
+    }
+    for (const x of ['torch', 'welder', 'harvester', 'cyclone', 'refinery', 'sawmill']) expect(met).toContain(x);
   });
 
   it('endless: champions every fifth, never more than three opponents, tougher line-ups before more health', () => {
@@ -59,7 +79,7 @@ describe('route', () => {
         const champion = n % RUN.championEvery === 0;
         for (const e of options) {
           expect(e.foes.length).toBeLessThanOrEqual(RUN.maxFoes);
-          expect(e.foes.some((f) => f.id === 'harvester')).toBe(champion);
+          expect(e.foes.some((f) => BOSSES.includes(f.id))).toBe(champion);
           expect(e.tier === 'boss').toBe(champion);
           expect(ARENAS[e.arena]).toBeDefined();
           if (e.freeForAll) expect(e.foes.length).toBeGreaterThan(1);
@@ -82,7 +102,7 @@ describe('route', () => {
     const t = reach(fresh(), 2, 'route');
     expect(t.pick(1)).toBe(true);
     expect(t.pick(2)).toBe(false);
-    expect(t.encounter.foes[0]!.id).toBe('marksman');
+    expect(t.encounter).toEqual(t.state.options[1]);
     t.enter();
     expect(t.pick(0)).toBe(false);
     expect(t.canEdit).toBe(false);

@@ -154,6 +154,15 @@ export const SOUNDS = {
   },
   burn: (s, c) => s.hiss({ from: wobble(900, 0.2), to: 420, q: 0.7, dur: 0.24, gain: 0.42, pan: c.pan, attack: 0.04 }),
 
+  whirr: (s, c) => {
+    s.hiss({ from: 380, to: 900, q: 2, dur: 0.3, gain: 0.5, pan: c.pan, attack: 0.12 });
+    s.metal(wobble(240), 0.12, 0.1, c.pan, 0.1);
+  },
+  mend: (s, c) => {
+    s.tone({ type: 'triangle', from: 540, to: 720, dur: 0.16, gain: 0.14, pan: c.pan, attack: 0.03 });
+    s.hiss({ filter: 'highpass', from: 5200, dur: 0.12, gain: 0.12, pan: c.pan });
+  },
+
   /** A part gives way. Bright and falling, so it never sounds like a plain hit. */
   snap: (s, c) => {
     s.metal(540, 0.5, 0.2, c.pan);

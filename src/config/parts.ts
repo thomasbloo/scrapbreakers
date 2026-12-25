@@ -4,8 +4,9 @@ import { RIGS, type EnemyId, type PlayerRigId, type PrimaryKind, type RigDef } f
 export type Mount = 'front' | 'left' | 'right' | 'roof' | 'rear';
 export const MOUNTS: Mount[] = ['front', 'left', 'right', 'roof', 'rear'];
 export type PartId = 'spikes' | 'swing' | 'saw' | 'cannon' | 'piston' | 'magnet' | 'mines' | 'plate' | 'coil' | 'afterburner'
+  | 'flamer' | 'flail' | 'repair'
   /** Boss machinery. Never on a player's rig. */
-  | 'motor' | 'drum';
+  | 'motor' | 'drum' | 'rotor';
 
 export interface PartDef {
   id: PartId;
@@ -85,6 +86,21 @@ export const PARTS: Record<PartId, PartDef> = {
     effect: 'Always on. Every boost lasts half as long again.',
     size: { half: 0.42, depth: 0.36 }, solid: true,
   },
+  flamer: {
+    id: 'flamer', name: 'Flame jet', mounts: ['front', ...SIDES], mass: 2, power: 3, action: 'flame', price: RARE,
+    effect: 'Button. Hold to burn whatever is close. Shields and plates do not stop it.',
+    size: { half: 0.36, depth: 0.6 }, solid: true,
+  },
+  flail: {
+    id: 'flail', name: 'Flail', mounts: ['rear'], mass: 3, power: 2, action: 'spin', price: ADVANCED,
+    effect: 'Button. Swings a chain all round you, so drive into the middle of them.',
+    size: { half: 0.4, depth: 0.5 }, solid: false,
+  },
+  repair: {
+    id: 'repair', name: 'Repair arm', mounts: ['roof', 'rear'], mass: 2, power: 2, action: null, price: ADVANCED,
+    effect: 'Automatic. After 4 seconds unhurt it mends the hull, up to 24 a fight.',
+    size: { half: 0.45, depth: 0.5 }, solid: true,
+  },
   motor: {
     id: 'motor', name: 'Intake motor', mounts: [], mass: 0, power: 0, action: null, price: 0,
     effect: 'Drives the Harvester. A surviving one makes a magnet.',
@@ -93,6 +109,11 @@ export const PARTS: Record<PartId, PartDef> = {
   drum: {
     id: 'drum', name: 'Crushing drum', mounts: [], mass: 0, power: 0, action: null, price: 0,
     effect: '', size: { half: 1.1, depth: 0.5 }, solid: true, loot: null, durability: Infinity,
+  },
+  rotor: {
+    id: 'rotor', name: 'Rotor', mounts: [], mass: 0, power: 0, action: null, price: 0,
+    effect: 'Swings one of the Cyclone\'s chains. A surviving one makes a flail.',
+    size: { half: 0.55, depth: 0.42 }, solid: true, loot: 'flail', durability: 45,
   },
 };
 /** Everything a player can own. */
@@ -176,6 +197,13 @@ export const ENEMY_LOADOUTS: Record<EnemyId, Fitting[][]> = {
     [{ part: 'cannon', mount: 'left' }, { part: 'plate', mount: 'front' }],
     [{ part: 'cannon', mount: 'left' }, { part: 'mines', mount: 'rear' }],
   ],
+  torch: [
+    [{ part: 'flamer', mount: 'front' }, { part: 'plate', mount: 'rear' }],
+    [{ part: 'flamer', mount: 'front' }, { part: 'afterburner', mount: 'rear' }],
+  ],
+  welder: [
+    [{ part: 'repair', mount: 'rear' }, { part: 'plate', mount: 'front' }],
+  ],
   drone: [
     [{ part: 'spikes', mount: 'front' }],
     [{ part: 'saw', mount: 'right' }],
@@ -190,6 +218,9 @@ export const ENEMY_LOADOUTS: Record<EnemyId, Fitting[][]> = {
   harvester: [
     [{ part: 'motor', mount: 'left' }, { part: 'motor', mount: 'right' }, { part: 'drum', mount: 'front' }],
   ],
+  cyclone: [
+    [{ part: 'rotor', mount: 'left' }, { part: 'rotor', mount: 'right' }],
+  ],
 };
 
 /** Enemy stats already include their gear. Losing a part takes its effect away. */
@@ -203,9 +234,9 @@ export function strip(rig: RigDef, part: PartId): RigDef {
 
 /** Which salvage to suggest first, by rig. */
 export const PREFERENCE: Record<PlayerRigId, PartId[]> = {
-  gladiator: ['saw', 'cannon', 'piston', 'spikes', 'magnet', 'afterburner', 'mines', 'coil', 'plate', 'swing'],
-  juggernaut: ['saw', 'cannon', 'swing', 'afterburner', 'mines', 'magnet', 'coil', 'plate', 'spikes', 'piston'],
-  gunner: ['cannon', 'afterburner', 'piston', 'mines', 'coil', 'saw', 'magnet', 'spikes', 'swing', 'plate'],
+  gladiator: ['saw', 'cannon', 'flail', 'flamer', 'piston', 'spikes', 'repair', 'magnet', 'afterburner', 'mines', 'coil', 'plate', 'swing'],
+  juggernaut: ['saw', 'cannon', 'swing', 'flamer', 'afterburner', 'flail', 'repair', 'mines', 'magnet', 'coil', 'plate', 'spikes', 'piston'],
+  gunner: ['cannon', 'afterburner', 'piston', 'repair', 'mines', 'coil', 'saw', 'flamer', 'magnet', 'flail', 'spikes', 'swing', 'plate'],
 };
 
 export const INTRO: Record<EnemyId, string> = {
@@ -213,10 +244,13 @@ export const INTRO: Record<EnemyId, string> = {
   sidewinder: 'Circles to keep the saw on you. Its left side is harmless.',
   mauler: 'A heavier Rammer. Slower to turn, much harder to shift.',
   marksman: 'Shoots from its left side. Rush it while it reloads.',
+  torch: 'Breathes fire ahead of it until it overheats. Get behind it.',
+  welder: 'Repairs its partner and runs from you. Take it out first.',
   drone: 'Light and quick. One solid hit sends it flying.',
   bruiser: 'Shoves you into walls. Dodge the shove, then hit back.',
   bulwark: 'Its nose is shielded. Bait the shove and get behind it.',
   harvester: 'Pulls you into its drum. Break both side motors to stop it.',
+  cyclone: 'Spins after you with two flails. Lead it into something solid.',
 };
 
 export const rigOf = (id: EnemyId): RigDef => RIGS[id];

@@ -1,10 +1,10 @@
 // Every gameplay number lives here. Units: metres, seconds, degrees, HP.
 
 export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner';
-export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'drone' | 'bruiser' | 'bulwark' | 'harvester';
+export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'torch' | 'welder' | 'drone' | 'bruiser' | 'bulwark' | 'harvester' | 'cyclone';
 export type RigId = PlayerRigId | EnemyId;
 /** What an action button does. The brake belongs to a chassis, the rest to equipment. */
-export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'shove' | 'magnet' | 'none';
+export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'shove' | 'magnet' | 'flame' | 'spin' | 'none';
 
 export interface RigDef {
   id: RigId;
@@ -85,6 +85,20 @@ export const RIGS: Record<RigId, RigDef> = {
     brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
     signature: 'Side cannon', hint: '',
   },
+  torch: {
+    id: 'torch', name: 'Torch', hp: 160, mass: 10, maxSpeed: 7.5, turnDeg: 210,
+    half: { x: 0.9, z: 1.2 },
+    boost: { mult: 1.6, duration: 0.3, cooldown: 3, steer: 1, grip: 20 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Flame jet', hint: '',
+  },
+  welder: {
+    id: 'welder', name: 'Welder', hp: 110, mass: 8, maxSpeed: 8, turnDeg: 230,
+    half: { x: 0.8, z: 1.1 },
+    boost: { mult: 1.7, duration: 0.4, cooldown: 3, steer: 0, grip: 9 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Repairs others', hint: '',
+  },
   drone: {
     id: 'drone', name: 'Drone', hp: 65, mass: 5, maxSpeed: 8, turnDeg: 270,
     half: { x: 0.62, z: 0.85 },
@@ -113,7 +127,16 @@ export const RIGS: Record<RigId, RigDef> = {
     brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
     signature: 'Crushing drum', hint: '',
   },
+  cyclone: {
+    id: 'cyclone', name: 'Cyclone', hp: 260, mass: 15, maxSpeed: 6.4, turnDeg: 170,
+    half: { x: 1.2, z: 1.3 },
+    boost: { mult: 2, duration: 0.6, cooldown: 1.4, steer: 0, grip: 9 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Whirling flails', hint: '',
+  },
 };
+
+export const BOSSES: EnemyId[] = ['harvester', 'cyclone'];
 
 export const PLAYER_RIGS: PlayerRigId[] = ['gladiator', 'juggernaut', 'gunner'];
 
@@ -156,6 +179,15 @@ export const SHOVE = {
 };
 
 export const MAGNET = { duration: 0.6, range: 8, accel: 62, speed: 9, gap: 2.4, cooldown: 5 };
+
+/** Hold it on something close. Burning too long locks it until it is cold again. */
+export const FLAME = { range: 3.9, halfDeg: 20, damage: 4, interval: 0.15, burn: 1.8, cool: 2 };
+
+/** A chain that clears the space all round. Reach is from the centre of the robot. */
+export const FLAIL = { windup: 0.12, duration: 1.05, radius: 3, damage: 8, interval: 0.32, push: 4.5, stagger: 0.16, cooldown: 3.4 };
+
+/** Works only while nobody touches you. `max` is per fight. */
+export const REPAIR = { wait: 4, rate: 4, max: 24, range: 8, allyRate: 6, allyPause: 1.2 };
 
 /** Dropped as a boost ends. Only the other robot can set one off. */
 export const MINE = { arm: 0.5, life: 14, radius: 0.3, damage: 16, push: 6, stagger: 0.3, max: 3, enemyMax: 1 };
@@ -230,6 +262,19 @@ export const HARVESTER_AI = {
   speed: 6.5, accel: 24,
   /** Circled this long, it drives clear for `breakTime`. */
   patience: 1.6, breakTime: 0.9,
+};
+
+/** Walks up, lights up, burns until it overheats. Its sides and back are cold. */
+export const TORCH_AI = { openingGrace: 1.2, range: 4.4, ignite: 0.65, damage: 3, turnDeg: 95, creep: 0.75, patience: 0.8, breakTime: 0.8 };
+
+/** Stays behind whoever it repairs, and alone it can only ram. */
+export const WELDER_AI = { behind: 3.8, fear: 4.6 };
+
+/** Spins across the floor after you, then has to stand still. A wall stops it early and for longer. */
+export const CYCLONE_AI = {
+  openingGrace: 1.6, wait: 0.9, startRange: 8, warn: 0.95, whirl: 2.9, turnDeg: 105,
+  radius: 3.2, brokenRadius: 2.5, damage: 8,
+  dizzy: 1.6, crashed: 2.8, lungeAt: 1.3,
 };
 
 /** The Harvester's nose. Bites like a slow, heavy saw while it runs. */

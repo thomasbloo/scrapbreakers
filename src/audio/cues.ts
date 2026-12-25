@@ -7,12 +7,13 @@ export interface Heard extends Cue { sound: SoundId }
 export interface Report { sounds: Heard[]; /** Milliseconds on, off, on... Empty for nothing. */ buzz: number[] }
 
 const HIT: Partial<Record<WeaponId, SoundId>> = {
-  blade: 'clang', spikes: 'clang', saw: 'grind', drum: 'grind', cannon: 'ping', body: 'thump', wall: 'thump', rebound: 'clang', press: 'clang', fire: 'burn',
+  blade: 'clang', spikes: 'clang', saw: 'grind', drum: 'grind', cannon: 'ping', body: 'thump', wall: 'thump', rebound: 'clang', press: 'clang', fire: 'burn', oil: 'burn', flail: 'clang', track: 'grind',
 };
 
 /** Said the moment an opponent starts to mean it, whether or not it is on screen. */
 const ALERT: Partial<Record<Intent, SoundId>> = {
   telegraph: 'warn', locked: 'danger', spinup: 'warn', press: 'danger', aim: 'warn', aimlock: 'danger', windup: 'warn', intake: 'warn', suck: 'danger',
+  ignite: 'warn', burn: 'danger', spinwarn: 'warn', whirl: 'danger',
 };
 
 /** Turns what happened into what is heard and felt. No audio here, so it can be tested anywhere. */
@@ -56,6 +57,10 @@ export class Cues {
           say('slam', z, 1 - Math.hypot(z.x - me.x, z.z - me.z) / 20);
           break;
         }
+        case 'flame': say('burn', of(e.robot)); break;
+        case 'whirl': say('whirr', of(e.robot)); break;
+        case 'mend': say('mend', e.from); break;
+        case 'oilLit': say('burn', e.at); break;
         case 'mod': say('mod', e.at); break;
         case 'denied': if (e.robot === 0) say('denied'); break;
         case 'ko': say('wreck', of(e.robot)); feel(70, 40, 120); break;

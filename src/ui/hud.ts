@@ -1,7 +1,7 @@
 import { MODS } from '../config/mods';
 import { PARTS, PART_RULES } from '../config/parts';
 import { RUN } from '../config/run';
-import { BLADE, CANNON, COIL, MAGNET, SHOVE, type RigDef } from '../config/tuning';
+import { BLADE, CANNON, COIL, FLAIL, MAGNET, REPAIR, SHOVE, type RigDef } from '../config/tuning';
 import type { TouchController } from '../input/touch';
 import type { View } from '../render/view';
 import type { Duel, HitInfo, SimEvent, WeaponId } from '../sim/duel';
@@ -12,7 +12,7 @@ export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.g
 
 export const WEAPON_NAMES: Record<WeaponId, string> = {
   blade: 'Blade', spikes: 'Front spikes', saw: 'Saw', cannon: 'Cannon', piston: 'Shove piston', mine: 'Mine', arc: 'Electric arc', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
-  drum: 'Crushing drum', rebound: 'Rebound', press: 'Press', fire: 'Fire vent', barrel: 'Barrel blast',
+  drum: 'Crushing drum', rebound: 'Rebound', press: 'Press', fire: 'Fire vent', barrel: 'Barrel blast', flame: 'Flame jet', flail: 'Flail', oil: 'Burning oil', track: 'Floor saw',
 };
 
 const ICONS: Record<string, string> = {
@@ -20,9 +20,11 @@ const ICONS: Record<string, string> = {
   handbrake: '<path fill-rule="evenodd" d="M24 5a19 19 0 1 0 0 38 19 19 0 0 0 0-38m0 6a13 13 0 1 1 0 26 13 13 0 0 1 0-26"/><path d="M21 15h6v12h-6zm0 14h6v5h-6z"/>',
   gun: '<path d="M21 3h6v11h-6zm0 31h6v11h-6zM3 21h11v6H3zm31 0h11v6H34z"/><circle cx="24" cy="24" r="4" style="fill:inherit;stroke:none"/>',
   shove: '<path d="M4 18h17v12H4zM24 8h6v32h-6zM33 14l12 10-12 10z"/>',
+  flame: '<path fill-rule="evenodd" d="M25 3c2 9 13 14 13 27a14 14 0 0 1-28 0c0-7 4-10 5-16 3 2 5 5 5 9 4-5 6-11 5-20m-1 26c-4 4-6 6-6 9a6 6 0 0 0 12 0c0-4-4-5-6-9"/>',
+  spin: '<path d="M24 9a15 15 0 1 0 15 15h-6a9 9 0 1 1-9-9z"/><circle cx="35" cy="12" r="7" style="fill:inherit;stroke:none"/>',
   magnet: '<path fill-rule="evenodd" d="M8 6h10v18a6 6 0 0 0 12 0V6h10v18a16 16 0 0 1-32 0zm0 8h10v-3H8zm22 0h10v-3H30z"/>',
 };
-export const LABELS: Record<string, string> = { slash: 'Slash', handbrake: 'Brake', gun: 'Gun', shove: 'Shove', magnet: 'Pull' };
+export const LABELS: Record<string, string> = { slash: 'Slash', handbrake: 'Brake', gun: 'Gun', shove: 'Shove', magnet: 'Pull', flame: 'Burn', spin: 'Spin' };
 
 const INTENTS: Record<Intent, [text: string, cls: string]> = {
   idle: ['', ''], approach: ['Closing in', ''], lineup: ['Lining up', ''], reposition: ['Backing off', ''],
@@ -31,6 +33,8 @@ const INTENTS: Record<Intent, [text: string, cls: string]> = {
   circle: ['Circling', ''], spinup: ['Saw spinning up', 'warn'], press: ['Cutting in, boost clear!', 'danger'],
   aim: ['Taking aim', 'warn'], aimlock: ['Aim locked, move!', 'danger'], fire: ['Firing', 'danger'], reload: ['Reloading, rush it!', 'open'],
   windup: ['Winding up a shove', 'warn'], shove: ['Shoving', 'danger'],
+  ignite: ['Lighting up, get clear!', 'warn'], burn: ['Breathing fire, get behind!', 'danger'],
+  spinwarn: ['Spinning up, back off!', 'warn'], whirl: ['Lead it into a wall!', 'danger'], mend: ['Repairing its partner', 'warn'],
   intake: ['Intake starting, get out!', 'warn'], suck: ['Pulling you in, boost!', 'danger'],
 };
 
@@ -93,7 +97,7 @@ export class Hud {
       el.querySelector<HTMLElement>('.pips')!.hidden = kind !== 'gun';
     });
     const automatic = [rig.spikes && ['spikes', 'Spikes'], duel.player.has('saw') && ['saw', 'Saw'],
-      duel.player.has('coil') && ['coil', 'Coil'], duel.player.has('mines') && ['mines', 'Mines']].filter(Boolean) as [string, string][];
+      duel.player.has('coil') && ['coil', 'Coil'], duel.player.has('mines') && ['mines', 'Mines'], duel.player.has('repair') && ['repair', 'Repair']].filter(Boolean) as [string, string][];
     this.passive.innerHTML = automatic.map(([id, name]) => `<div data-id="${id}">${name}<em>auto</em></div>`).join('');
     this.passive.classList.toggle('high', actions[0]?.kind === 'gun');
     this.passive.classList.toggle('top', actions.length > 1);
@@ -180,7 +184,7 @@ export class Hud {
     // A scrape right after a big hit must not hide what really hurt.
     if (h.target === 0 && (h.damage >= this.noteDamage || this.noteLeft < 0.9)) {
       this.noteDamage = h.damage;
-      const where = ['zone', 'press', 'fire', 'barrel'].includes(h.weapon) ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
+      const where = ['zone', 'press', 'fire', 'barrel', 'oil', 'track'].includes(h.weapon) ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
       $('me-note').textContent = `−${Math.round(h.damage)} ${WEAPON_NAMES[h.weapon]}${where}`;
       this.noteLeft = 1.8;
     }
@@ -236,7 +240,14 @@ export class Hud {
       });
     }
     if (p.has('saw')) {
-      c.set('saw', String(p.parts.some((x) => x.biting)), (v) => this.lamp('saw', v === 'true'));
+      c.set('saw', String(p.parts.some((x) => x.part === 'saw' && x.biting)), (v) => this.lamp('saw', v === 'true'));
+    }
+    const arm = p.find('repair');
+    if (arm) {
+      c.set('repair', `${arm.biting}|${Math.ceil(REPAIR.max - p.mended)}`, () => {
+        this.lamp('repair', arm.biting);
+        this.passive.querySelector('[data-id=repair] em')!.textContent = `${Math.ceil(REPAIR.max - p.mended)} left`;
+      });
     }
     if (p.rig.spikes) {
       const f = { x: Math.sin(p.heading), z: Math.cos(p.heading) };
@@ -263,8 +274,11 @@ export class Hud {
     else if (part?.part === 'piston') fill = 1 - part.cooldown / SHOVE.cooldown;
     else if (part?.part === 'magnet') fill = 1 - part.cooldown / MAGNET.cooldown;
     else if (part?.part === 'cannon') fill = part.reload > 0 ? 1 - part.reload / CANNON.reload : 1;
+    else if (part?.part === 'flail') fill = 1 - part.cooldown / FLAIL.cooldown;
+    else if (part?.part === 'flamer') fill = 1 - part.heat;
     const el = this.buttons[i]!;
-    this.control(el, `action${i}`, fill, fill >= 1, (a.kind === 'handbrake' && p.handbrake) || held);
+    const ready = part?.part === 'flamer' ? part.reload <= 0 : fill >= 1;
+    this.control(el, `action${i}`, fill, ready, (a.kind === 'handbrake' && p.handbrake) || held);
     if (part?.part !== 'cannon') return;
     this.cache.set(`ammo${i}`, String(part.ammo), () => {
       [...el.querySelector('.pips')!.children].forEach((pip, n) => pip.classList.toggle('out', n >= part.ammo));

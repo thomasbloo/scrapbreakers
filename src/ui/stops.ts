@@ -91,7 +91,10 @@ export class StopScreen {
         });
     });
     const e = r.encounter;
-    $('stop-note').textContent = e.freeForAll ? 'They fight each other as well as you.' : e.foes.length > 1 ? 'They work together, but attack one at a time.' : INTRO[e.foes[0]!.id];
+    $('stop-note').textContent = e.freeForAll ? 'They fight each other as well as you.'
+      : e.foes.some((f) => f.id === 'welder') ? INTRO.welder
+      : e.foes.length === 1 ? INTRO[e.foes[0]!.id]
+      : fight >= RUN.pairsFrom ? 'They work together, two attacking at once.' : 'They work together, but attack one at a time.';
     $('stop-go').textContent = 'Fight';
     this.hooks.show(r.loadout.fittings, null);
   }

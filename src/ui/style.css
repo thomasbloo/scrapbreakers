@@ -185,7 +185,7 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 /* Single fight */
 #setup { display: grid; grid-template-rows: auto 1fr auto; background: #15191cf0; } #setup h2 { font-size: 26px; color: var(--amber); }
 .grids { align-self: center; max-width: 820px; width: 100%; margin: 0 auto; } .grids h3 { font-size: 14px; margin: 6px 0 3px; }
-.grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; } #setup-arenas { grid-template-columns: repeat(6, 1fr); }
+.grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; } #setup-arenas { grid-template-columns: repeat(4, 1fr); }
 .grid .choice { min-height: 44px; padding: 3px 7px; } .grid .choice b { white-space: normal; line-height: 1.1; font-size: 14px; }
 #setup footer { display: flex; align-items: center; gap: 14px; } #setup footer p { flex: 1; font-size: 15px; line-height: 1.25; }
 #setup footer button { min-height: 56px; } #setup-go { min-width: 150px; font-size: 22px; }
@@ -247,6 +247,9 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
   .rig { min-height: 54px; }
   #menu header p { font-size: 13px; margin-top: 0; white-space: nowrap; }
   .card { padding: 8px 18px 12px; } .card h2 { font-size: 27px; }
+  #garage h2 { font-size: 23px; line-height: 28px; } #garage header p { white-space: nowrap; font-size: 13px; }
+  #bench { gap: 6px; padding: 3px 0; } #sockets, #choices { gap: 4px; }
+  .socket { min-height: 44px; padding: 3px 8px; } #choices .choice { min-height: 44px; padding: 3px 9px; }
   .row { margin-top: 8px; } #options label { min-height: 40px; }
 }
 body.calm .refused, body.calm .beat { animation: none; }
