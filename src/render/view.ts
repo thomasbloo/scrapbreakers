@@ -1,0 +1,475 @@
+import * as THREE from 'three';
+import { ARENA, BLADE, CANNON, MATCH, type RigId } from '../config/tuning';
+import { CAMERA_PITCH } from '../input/commander';
+import { Duel, type SimEvent } from '../sim/duel';
+import { DEG, clamp, forward, headingOf, lerp, lerpAngle, wrapAngle, type Vec2 } from '../sim/math';
+import type { Robot } from '../sim/robot';
+import { insideMargin } from '../sim/rules';
+import { buildArena, type Arena } from './arena';
+import { Effects } from './effects';
+import { PAINT, buildRobot, type RobotModel } from './models';
+import { blobTexture, buildAimLine, buildChevrons, buildHurtFan, buildSlashFan } from './overlays';
+
+const FOV = 38;
+const FIGHT_DISTANCE = 18.5;
+const INTRO_DISTANCE = 24;
+const PITCH = CAMERA_PITCH * DEG;
+
+interface Actor {
+  model: RobotModel;
+  shadow: THREE.Mesh;
+  marker: THREE.Group;
+  flash: number;
+  kick: Vec2;
+  spin: number;
+  bladeAngle: number;
+  bladeReach: number;
+  recoil: number;
+  smoke: number;
+}
+
+export interface ScreenPoint { x: number; y: number; onScreen: boolean }
+
+export class View {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly effects = new Effects();
+  reducedMotion = false;
+
+  private scene = new THREE.Scene();
+  private camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 90);
+  private sun: THREE.DirectionalLight;
+  private arena: Arena;
+  private actors: Actor[] = [];
+  private showcase: RobotModel | null = null;
+  private showcaseShadow: THREE.Mesh;
+  private chevrons = buildChevrons();
+  private aimLine = buildAimLine();
+  private slash = buildSlashFan();
+  private hurt = buildHurtFan();
+  private hurtLife = 0;
+  private blob = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false });
+
+  private focus = { x: 0, z: 0 };
+  private distance = INTRO_DISTANCE;
+  private look = { x: 0, z: 0 };
+  private shake = 0;
+  private clock = 0;
+  private width = 1;
+  private height = 1;
+  private low = false;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.scene.background = new THREE.Color(0x15191c);
+    this.scene.fog = new THREE.Fog(0x15191c, 28, 52);
+
+    this.scene.add(new THREE.HemisphereLight(0xe4eef5, 0x5b5145, 1.7));
+    this.sun = new THREE.DirectionalLight(0xffe9c8, 2.9);
+    this.sun.shadow.mapSize.set(1024, 1024);
+    const s = this.sun.shadow.camera;
+    s.left = -15; s.right = 15; s.top = 13; s.bottom = -13; s.near = 1; s.far = 45;
+    this.sun.shadow.bias = -0.002;
+    this.scene.add(this.sun, this.sun.target);
+    const rim = new THREE.DirectionalLight(0x86b4d8, 0.8);
+    rim.position.set(9, 6, -12);
+    this.scene.add(rim);
+
+    this.arena = buildArena();
+    this.scene.add(this.arena.group, this.effects.group,
+      this.chevrons.mesh, this.aimLine.mesh, this.slash.mesh, this.hurt.mesh);
+    this.showcaseShadow = this.makeBlob(3.4, 3.8);
+    this.scene.add(this.showcaseShadow);
+    this.setLowQuality(false);
+  }
+
+  setLowQuality(low: boolean): void {
+    this.low = low;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, low ? 1 : 1.5));
+    this.renderer.shadowMap.enabled = !low;
+    this.sun.castShadow = !low;
+    this.effects.density = low ? 0.45 : 1;
+    this.scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      for (const x of Array.isArray(m) ? m : m ? [m] : []) x.needsUpdate = true;
+    });
+    this.resize(this.width, this.height);
+  }
+
+  resize(width: number, height: number): void {
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    this.renderer.setSize(this.width, this.height, false);
+    this.camera.aspect = this.width / this.height;
+    this.camera.updateProjectionMatrix();
+    const buffer = this.height * this.renderer.getPixelRatio();
+    this.effects.setViewScale(buffer / (2 * Math.tan((FOV * DEG) / 2)));
+  }
+
+  private makeBlob(w: number, l: number): THREE.Mesh {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, l).rotateX(-Math.PI / 2), this.blob);
+    m.position.y = 0.02;
+    return m;
+  }
+
+  private dropActors(): void {
+    for (const a of this.actors) {
+      this.scene.remove(a.model.root, a.shadow, a.marker);
+      a.model.material.dispose();
+      a.shadow.geometry.dispose();
+      a.marker.traverse((o) => ((o as THREE.Mesh).material as THREE.Material | undefined)?.dispose());
+    }
+    this.actors = [];
+  }
+
+  private dropShowcase(): void {
+    if (!this.showcase) return;
+    this.scene.remove(this.showcase.root);
+    this.showcase.material.dispose();
+    this.showcase = null;
+  }
+
+  /** Menu state: one rig on the floor, slowly turning. */
+  showRig(id: RigId): void {
+    this.dropActors();
+    this.dropShowcase();
+    this.effects.clear();
+    this.showcase = buildRobot(id);
+    this.showcase.root.rotation.y = 0.55;
+    this.scene.add(this.showcase.root);
+    this.showcaseShadow.visible = true;
+    this.arena.setZone(1, false, 0);
+    this.chevrons.mesh.visible = this.aimLine.mesh.visible = this.slash.mesh.visible = this.hurt.mesh.visible = false;
+  }
+
+  startDuel(duel: Duel): void {
+    this.dropShowcase();
+    this.dropActors();
+    this.showcaseShadow.visible = false;
+    this.effects.clear();
+    this.hurtLife = 0;
+    this.shake = 0;
+    this.focus = { x: 0, z: 0 };
+    this.look = { x: 0, z: 0 };
+    this.distance = INTRO_DISTANCE;
+    this.actors = duel.robots.map((r) => {
+      const model = buildRobot(r.rig.id);
+      const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
+      const marker = r.index === 1 ? enemyMarker() : playerMarker();
+      this.scene.add(model.root, shadow, marker);
+      return {
+        model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, spin: 0,
+        bladeAngle: -2.5, bladeReach: 0.62, recoil: 0, smoke: 0,
+      };
+    });
+  }
+
+  /** World point to CSS pixels. */
+  project(x: number, y: number, z: number): ScreenPoint {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    const inFront = v.z < 1;
+    return {
+      x: (v.x * 0.5 + 0.5) * this.width, y: (-v.y * 0.5 + 0.5) * this.height,
+      onScreen: inFront && Math.abs(v.x) < 1 && Math.abs(v.y) < 1,
+    };
+  }
+
+  /** Cursor position to a point on the floor, for mouse aiming. */
+  floorPoint(px: number, py: number): Vec2 | null {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2((px / this.width) * 2 - 1, 1 - (py / this.height) * 2), this.camera);
+    const t = ray.ray.origin.y / -ray.ray.direction.y;
+    return t > 0 ? { x: ray.ray.origin.x + ray.ray.direction.x * t, z: ray.ray.origin.z + ray.ray.direction.z * t } : null;
+  }
+
+  handle(events: SimEvent[], duel: Duel): void {
+    const fx = this.effects;
+    const bump = (amount: number) => {
+      if (!this.reducedMotion) this.shake = Math.min(1, this.shake + amount);
+    };
+    for (const e of events) {
+      switch (e.type) {
+        case 'hit': {
+          const h = e.hit;
+          const actor = this.actors[h.target];
+          if (!actor || h.weapon === 'zone') break;
+          actor.flash = 1;
+          actor.kick = { x: h.dir.x * Math.min(1, h.damage / 20), z: h.dir.z * Math.min(1, h.damage / 20) };
+          fx.spark(h.point, h.dir, h.weapon === 'cannon' ? 6 : Math.min(26, 8 + h.damage * 0.6), h.weapon === 'cannon' ? 6 : 11);
+          fx.flash(h.point, h.weapon === 'cannon' ? 0.7 : 1.7);
+          if (h.speed > 0) fx.dust(h.point, h.dir, 7);
+          if (h.weapon === 'spikes') fx.ring(h.point, 2.2, 0.28, 0xffc069);
+          bump(h.damage / (h.target === 0 ? 45 : 70));
+          if (h.target === 0) {
+            this.hurtLife = 0.55;
+            this.hurt.mesh.rotation.y = headingOf(h.point.x - duel.player.pos.x, h.point.z - duel.player.pos.z);
+          }
+          break;
+        }
+        case 'thud':
+          fx.dust(e.point, e.normal, 6);
+          if (e.speed > 6) fx.spark(e.point, e.normal, 6, 7, 0.4);
+          bump(e.speed / 60);
+          break;
+        case 'shot': {
+          const a = this.actors[e.robot];
+          if (a) a.recoil = 1;
+          fx.flash(e.from, 0.9, 1.12);
+          fx.spark(e.from, forward(e.heading), 3, 9, 1.12);
+          break;
+        }
+        case 'shotEnd':
+          if (e.wall) fx.spark(e.point, { x: -Math.sign(e.point.x) || 1, z: 0 }, 4, 4);
+          break;
+        case 'boost': {
+          const r = duel.robots[e.robot];
+          const f = forward(r.heading);
+          fx.dust({ x: r.pos.x - f.x * 1.2, z: r.pos.z - f.z * 1.2 }, { x: -f.x, z: -f.z }, 8);
+          break;
+        }
+        case 'ko': {
+          const r = duel.robots[e.robot];
+          fx.wreck(r.pos, e.robot === 0
+            ? [PAINT.amber, PAINT.steel, PAINT.ivory, PAINT.soot]
+            : [PAINT.enemyPlate, PAINT.enemy, PAINT.bone, PAINT.soot]);
+          bump(0.8);
+          break;
+        }
+        default:
+          break;
+      }
+    }
+  }
+
+  renderShowcase(dt: number): void {
+    this.clock += dt;
+    if (this.showcase) {
+      if (!this.reducedMotion) this.showcase.root.rotation.y += dt * 0.35;
+      if (this.showcase.blade) this.showcase.blade.rotation.y = -0.5;
+    }
+    this.showcaseShadow.rotation.y = this.showcase?.root.rotation.y ?? 0;
+    this.effects.update(dt);
+    // Shift the picture so the rig sits in the free right-hand half of the menu.
+    const d = 9.2;
+    const p = 34 * DEG;
+    this.camera.setViewOffset(this.width, this.height, -this.width * 0.22, this.height * 0.09, this.width, this.height);
+    this.camera.position.set(0, Math.sin(p) * d + 0.5, Math.cos(p) * d);
+    this.camera.lookAt(0, 0.5, 0);
+    this.arena.nearWall.opacity = 0;
+    this.sun.position.set(-8, 16, 9);
+    this.sun.target.position.set(0, 0, 0);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  /** `dt` is zero while paused, which freezes every cosmetic timer too. */
+  render(duel: Duel, alpha: number, dt: number): void {
+    this.clock += dt;
+    const shown = duel.robots.map((r) => ({
+      x: lerp(r.prev.x, r.pos.x, alpha), z: lerp(r.prev.z, r.pos.z, alpha),
+      heading: lerpAngle(r.prev.heading, r.heading, alpha),
+    })) as [Vec2 & { heading: number }, Vec2 & { heading: number }];
+
+    duel.robots.forEach((r, i) => this.poseActor(this.actors[i]!, r, shown[i as 0 | 1], dt));
+    this.poseOverlays(duel, shown, dt);
+    this.effects.setShots(duel.projectiles.map((p) => ({
+      x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z),
+    })));
+    this.effects.update(dt);
+    this.arena.setZone(duel.zone, duel.time >= MATCH.overtime && duel.phase !== 'countdown', this.clock);
+    this.moveCamera(duel, shown, dt);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private poseActor(a: Actor, r: Robot, at: Vec2 & { heading: number }, dt: number): void {
+    const { model } = a;
+    model.root.position.set(at.x, 0, at.z);
+    model.root.rotation.y = at.heading;
+    a.shadow.position.set(at.x, 0.02 + r.index * 0.004, at.z);
+    a.shadow.rotation.y = at.heading;
+    a.marker.position.set(at.x, 0, at.z);
+    a.marker.visible = !r.dead;
+    const arrow = a.marker.getObjectByName('arrow');
+    if (arrow) arrow.position.y = 2.5 + (this.reducedMotion ? 0 : Math.sin(this.clock * 4) * 0.12);
+
+    const f = forward(at.heading);
+    const along = r.vel.x * f.x + r.vel.z * f.z;
+    a.spin += (along / model.wheelRadius) * dt;
+    const steer = clamp(r.omega * 0.1, -0.45, 0.45);
+    for (const w of model.wheels) w.mesh.rotation.set(a.spin, w.front ? steer : 0, 0);
+
+    // Suspension feel: lean out of turns, squat when boosting, jolt on hits.
+    const decay = Math.exp(-9 * dt);
+    a.kick = { x: a.kick.x * decay, z: a.kick.z * decay };
+    const kickAlong = a.kick.x * f.x + a.kick.z * f.z;
+    const kickSide = a.kick.x * f.z - a.kick.z * f.x;
+    const motion = this.reducedMotion ? 0.4 : 1;
+    const rev = r.intent === 'telegraph' || r.intent === 'locked' ? Math.sin(this.clock * 70) * 0.025 * motion : 0;
+    model.body.rotation.x = (kickAlong * 0.22 - (r.boosting ? 0.07 : 0)) * motion + rev;
+    model.body.rotation.z = (-kickSide * 0.25 + clamp(r.omega * along * 0.0016, -0.06, 0.06)) * motion;
+    model.body.position.y = rev;
+
+    a.flash = Math.max(0, a.flash - dt * 9);
+    model.material.emissive.setHex(r.dead ? 0x000000 : 0xffffff);
+    model.material.emissiveIntensity = a.flash * (this.reducedMotion ? 0.25 : 0.75);
+    model.material.color.setScalar(r.dead ? 0.28 : 1);
+
+    if (model.blade) this.poseBlade(a, r, dt);
+    if (model.turret && model.barrel) {
+      a.recoil = Math.max(0, a.recoil - dt * 7);
+      model.turret.rotation.y = wrapAngle(r.turret - at.heading);
+      model.barrel.position.z = -a.recoil * 0.28;
+    }
+
+    const world = (v: THREE.Vector3) => ({ x: at.x + f.x * v.z + f.z * v.x, z: at.z + f.z * v.z - f.x * v.x });
+    a.smoke -= dt;
+    if (a.smoke <= 0 && dt > 0) {
+      const fx = this.effects;
+      if (r.boosting) {
+        a.smoke = this.low ? 0.04 : 0.018;
+        for (const e of model.exhausts) {
+          const p = world(e);
+          fx.puff(p.x, 0.75, p.z, { color: r.index ? 0xff5a26 : 0xffb13d, size: 0.62, life: 0.24, vx: -f.x * 3, vz: -f.z * 3, alpha: 0.85, grow: 0.4 });
+          fx.puff(p.x, 0.7, p.z, { color: 0x8d8a85, size: 0.5, life: 0.55, vx: -f.x * 1.5, vz: -f.z * 1.5, vy: 0.6, alpha: 0.3, grow: 2.4 });
+        }
+      } else if (r.intent === 'recover') {
+        a.smoke = 0.07;
+        fx.puff(at.x + (Math.random() - 0.5), 1.1, at.z + (Math.random() - 0.5), { color: 0xe8ecec, size: 0.5, life: 0.6, vy: 2.2, alpha: 0.45, grow: 2.6 });
+      } else if (r.dead || r.hp / r.rig.hp < 0.3) {
+        a.smoke = r.dead ? 0.06 : 0.13;
+        fx.puff(at.x - f.x * 0.6, 1, at.z - f.z * 0.6, { color: 0x2b2b2d, size: 0.55, life: 0.9, vy: 1.7, alpha: 0.5, grow: 2.6 });
+      } else {
+        a.smoke = 0.05;
+      }
+    }
+  }
+
+  private poseBlade(a: Actor, r: Robot, dt: number): void {
+    const rest = -2.5; // folded back along the right flank
+    let angle = rest;
+    let reach = 0.62;
+    let rate = 9;
+    if (r.slashTime >= 0) {
+      angle = Duel.bladeAngle(r.slashTime);
+      reach = 1;
+      // Snap to the simulated angle during the sweep so what you see is what hits.
+      rate = r.slashTime < BLADE.windup ? 45 : 1000;
+    }
+    const k = 1 - Math.exp(-rate * dt);
+    a.bladeAngle += (angle - a.bladeAngle) * k;
+    a.bladeReach += (reach - a.bladeReach) * k;
+    const blade = a.model.blade!;
+    blade.rotation.y = a.bladeAngle;
+    blade.scale.set(1, 1, a.bladeReach);
+  }
+
+  private poseOverlays(duel: Duel, shown: [Vec2 & { heading: number }, Vec2 & { heading: number }], dt: number): void {
+    const foe = duel.foe;
+    const line = foe.chargeLine;
+    this.chevrons.mesh.visible = !!line;
+    if (line) {
+      const wall = duel.physics.rayWall(shown[1], forward(shown[1].heading), line.length);
+      const length = Math.max(2, wall ? wall.distance : line.length);
+      this.chevrons.set(shown[1].x, shown[1].z, shown[1].heading, length, foe.intent === 'locked', this.clock);
+    }
+
+    const p = duel.player;
+    const aiming = p.aiming && duel.phase === 'fight';
+    this.aimLine.mesh.visible = aiming;
+    if (aiming) {
+      const wall = duel.physics.rayWall(shown[0], forward(p.turret), CANNON.range);
+      this.aimLine.set(shown[0].x, shown[0].z, p.turret, wall?.distance ?? CANNON.range);
+    }
+
+    const slashing = p.slashTime >= 0;
+    const u = this.slash.uniforms;
+    if (slashing) {
+      this.slash.mesh.visible = true;
+      this.slash.mesh.position.set(shown[0].x, 1.12, shown[0].z);
+      this.slash.mesh.rotation.y = shown[0].heading;
+      u.uHead.value = Duel.bladeAngle(p.slashTime);
+      u.uAlpha.value = p.slashTime > BLADE.windup ? 0.75 : 0;
+    } else {
+      u.uAlpha.value = Math.max(0, u.uAlpha.value - dt * 6);
+      this.slash.mesh.visible = u.uAlpha.value > 0;
+    }
+
+    this.hurtLife = Math.max(0, this.hurtLife - dt);
+    this.hurt.mesh.visible = this.hurtLife > 0;
+    this.hurt.mesh.position.set(shown[0].x, 0.09, shown[0].z);
+    this.hurt.uniforms.uHead.value = 40 * DEG;
+    this.hurt.uniforms.uTail.value = 6;
+    this.hurt.uniforms.uAlpha.value = Math.min(1, this.hurtLife * 3);
+  }
+
+  private moveCamera(duel: Duel, shown: [Vec2, Vec2], dt: number): void {
+    const [me, foe] = shown;
+    const intro = duel.phase === 'countdown' && duel.countdown > 0.9;
+    const gap = Math.hypot(foe.x - me.x, foe.z - me.z);
+    const near = clamp(1.25 - gap / 12, 0, 1);
+    const lookK = 1 - Math.exp(-3 * dt);
+    const ahead = this.reducedMotion ? 0.04 : 0.11;
+    this.look.x += (duel.player.vel.x * ahead - this.look.x) * lookK;
+    this.look.z += (duel.player.vel.z * ahead - this.look.z) * lookK;
+    let x = me.x + this.look.x + (foe.x - me.x) * 0.42 * near;
+    let z = me.z + this.look.z + (foe.z - me.z) * 0.42 * near;
+    // Stop short of the fence so most of the picture stays arena.
+    const halfView = Math.tan((FOV * DEG) / 2) * FIGHT_DISTANCE;
+    const maxX = Math.max(0, ARENA.halfX + 2.5 - halfView * this.camera.aspect);
+    x = clamp(x, -maxX, maxX);
+    z = clamp(z, -5.2, 5.6);
+    if (intro) x = z = 0;
+
+    const k = 1 - Math.exp(-(intro ? 4 : 6.5) * dt);
+    this.focus.x += (x - this.focus.x) * k;
+    this.focus.z += (z - this.focus.z) * k;
+    this.distance += ((intro ? INTRO_DISTANCE : FIGHT_DISTANCE) - this.distance) * (1 - Math.exp(-3.5 * dt));
+
+    this.shake = Math.max(0, this.shake - dt * 3.2);
+    const s = this.shake * this.shake * 0.55;
+    const sx = Math.sin(this.clock * 61) * s;
+    const sz = Math.cos(this.clock * 53) * s;
+    this.camera.clearViewOffset();
+    this.camera.position.set(
+      this.focus.x + sx, Math.sin(PITCH) * this.distance, this.focus.z + Math.cos(PITCH) * this.distance + sz);
+    this.camera.lookAt(this.focus.x + sx, 0, this.focus.z + sz);
+
+    this.sun.position.set(this.focus.x - 8, 20, this.focus.z + 7);
+    this.sun.target.position.set(this.focus.x, 0, this.focus.z);
+
+    // Fade the camera-side fence whenever a robot is tucked behind it.
+    const hidden = shown.some((p) => p.z > 0 && insideMargin(p) < 3.2);
+    const wall = this.arena.nearWall;
+    wall.opacity += ((hidden ? 0.22 : 1) - wall.opacity) * (1 - Math.exp(-9 * dt));
+    if (dt === 0 && hidden) wall.opacity = Math.min(wall.opacity, 0.22);
+    wall.depthWrite = wall.opacity > 0.9;
+  }
+
+  get dead(): boolean {
+    return this.renderer.getContext().isContextLost();
+  }
+}
+
+function enemyMarker(): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial({ color: 0xff3a22, transparent: true, opacity: 0.85, depthWrite: false });
+  const ring = new THREE.Mesh(ringGeo, mat);
+  ring.position.y = 0.045;
+  const arrow = new THREE.Mesh(arrowGeo, mat);
+  arrow.name = 'arrow';
+  arrow.rotation.x = Math.PI;
+  g.add(ring, arrow);
+  return g;
+}
+
+function playerMarker(): THREE.Group {
+  const g = new THREE.Group();
+  const ring = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color: 0xffd27a, transparent: true, opacity: 0.4, depthWrite: false }));
+  ring.position.y = 0.045;
+  g.add(ring);
+  return g;
+}
+
+const ringGeo = new THREE.RingGeometry(1.62, 1.76, 40).rotateX(-Math.PI / 2);
+const arrowGeo = new THREE.ConeGeometry(0.3, 0.5, 4);

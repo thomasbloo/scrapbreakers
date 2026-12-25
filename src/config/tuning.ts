@@ -1,0 +1,122 @@
+// Every gameplay number lives here. Units: metres, seconds, degrees, HP.
+
+export type RigId = 'gladiator' | 'juggernaut' | 'gunner' | 'rammer';
+export type PlayerRigId = Exclude<RigId, 'rammer'>;
+export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'none';
+
+export interface RigDef {
+  id: RigId;
+  name: string;
+  hp: number;
+  mass: number;
+  maxSpeed: number;
+  turnDeg: number;
+  /** Hull half extents. x is half the width, z is half the length. */
+  half: { x: number; z: number };
+  boost: { mult: number; duration: number; cooldown: number; steer: number };
+  primary: PrimaryKind;
+  spikes: boolean;
+  signature: string;
+  hint: string;
+}
+
+export const RIGS: Record<RigId, RigDef> = {
+  gladiator: {
+    id: 'gladiator', name: 'Gladiator', hp: 110, mass: 10, maxSpeed: 10, turnDeg: 260,
+    half: { x: 0.9, z: 1.2 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 0.35 },
+    primary: 'slash', spikes: false,
+    signature: 'Sweeping blade',
+    hint: 'Dodge the charge, then SLASH while its nose points away from you.',
+  },
+  juggernaut: {
+    id: 'juggernaut', name: 'Juggernaut', hp: 160, mass: 16, maxSpeed: 8, turnDeg: 205,
+    half: { x: 1.0, z: 1.25 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 0.35 },
+    primary: 'handbrake', spikes: true,
+    signature: 'Front spikes',
+    hint: 'Ram nose-first with BOOST. Hold BRAKE to spin round for another run.',
+  },
+  gunner: {
+    id: 'gunner', name: 'Gunner', hp: 85, mass: 8, maxSpeed: 11, turnDeg: 285,
+    half: { x: 0.85, z: 1.15 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 0.35 },
+    primary: 'gun', spikes: false,
+    signature: 'Roof cannon',
+    hint: 'Tap GUN to auto-aim one shot. Hold and drag to aim and keep firing.',
+  },
+  rammer: {
+    id: 'rammer', name: 'Rammer', hp: 220, mass: 11, maxSpeed: 7, turnDeg: 190,
+    half: { x: 0.95, z: 1.2 },
+    // The charge is an ordinary boost with a locked heading: 14 m/s for 0.65 s.
+    boost: { mult: 2, duration: 0.65, cooldown: 1.1, steer: 0 },
+    primary: 'none', spikes: true,
+    signature: 'Charging spikes', hint: '',
+  },
+};
+
+export const PLAYER_RIGS: PlayerRigId[] = ['gladiator', 'juggernaut', 'gunner'];
+
+export const SIM = { dt: 1 / 60, maxCatchUpSteps: 5 };
+
+export const ARENA = { halfX: 15, halfZ: 11, chamfer: 3, wallHeight: 0.95, wallThickness: 1, spawnX: 7 };
+
+export const DRIVE = {
+  timeToCruise: 0.65,
+  timeToCoast: 0.45,
+  /** Exponential rate at which sideways drift dies. */
+  lateralDamp: 9,
+  staggerLateralDamp: 2.5,
+  staggerAccel: 0.25,
+  staggerSteer: 0.35,
+  steerGain: 11,
+  handbrakeTurn: 2,
+  handbrakeStopTime: 0.22,
+  reverseSpeed: 0.75,
+};
+
+export const BLADE = {
+  windup: 0.1, sweep: 0.22, arcDeg: 160, reach: 3.2, damage: 26, cooldown: 1.25,
+  push: 6, stagger: 0.28,
+};
+
+export const SPIKES = { coneDeg: 45, minClosing: 3, base: 8, perSpeed: 0.8, max: 24, shove: 4.5, stagger: 0.32 };
+
+export const CANNON = {
+  damage: 8, interval: 0.32, speed: 24, range: 14, magazine: 8, reload: 1.5,
+  muzzle: 1.35, recoil: 0.45, push: 0.7,
+};
+
+export const BODY = { minClosing: 3, perSpeed: 1.4, max: 25, pairCooldown: 0.35, stagger: 0.18 };
+
+export const WALL = { minSpeed: 7, perSpeed: 2, max: 14, cooldown: 0.35, stagger: 0.25 };
+
+/** Bodies closer than `touch` are in contact and must part by `release` to re-arm. */
+export const CONTACT = { touch: 0.05, release: 0.18 };
+
+export const MATCH = {
+  countdown: 3, overtime: 60, shrinkStart: 63, shrinkEnd: 87, end: 90,
+  minZoneScale: 0.16, zoneDps: 8, koLinger: 1.5,
+};
+
+/** A press this close to ready is remembered, so a slightly early tap still counts. */
+export const PRESS_BUFFER = 0.16;
+
+export const RAMMER_AI = {
+  /** No charge is announced this early, so the player can get moving. */
+  openingGrace: 1.4,
+  lineUpMin: 3.6, lineUpMax: 9.6, idealRange: 7, aimToleranceDeg: 9,
+  telegraph: 0.65,
+  /** Final part of the telegraph with a frozen heading and red chevrons. */
+  locked: 0.3,
+  trackDegPerSec: 95,
+  recover: 1.1,
+  lead: 0.75,
+  repositionTimeout: 1.3,
+  stuckTime: 0.7,
+};
+
+export const TOUCH = {
+  deadZone: 0.12, stickRadius: 56, stickTrail: 1.5, primarySize: 76, boostSize: 60,
+  hitSlop: 1.28, gunHoldDelay: 0.18, gunDragPx: 14,
+};

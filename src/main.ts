@@ -1,0 +1,303 @@
+import './ui/style.css';
+import { FixedLoop } from './app/loop';
+import { loadSettings, saveSettings } from './app/settings';
+import type { PlayerRigId } from './config/tuning';
+import { InputBinder } from './input/bind';
+import { buildCommand } from './input/commander';
+import { View } from './render/view';
+import { Duel, type SimEvent } from './sim/duel';
+import { initPhysics } from './sim/physics';
+import { $, Hud, WEAPON_NAMES } from './ui/hud';
+import { buildRigList, fillResult, showScreen } from './ui/screens';
+
+type Mode = 'menu' | 'fight' | 'paused' | 'result';
+
+function fail(title: string, detail: unknown): void {
+  console.error(detail);
+  $('boot').hidden = false;
+  $('boot').classList.add('failed');
+  $('boot-text').textContent = `${title} (${detail instanceof Error ? detail.message : String(detail)}) Build ${__BUILD_ID__}`;
+}
+
+class App {
+  private mode: Mode = 'menu';
+  private rig: PlayerRigId = 'gladiator';
+  private duel: Duel | null = null;
+  private loop = new FixedLoop();
+  private settings = loadSettings();
+  private hud = new Hud();
+  private input: InputBinder;
+  private markRig: (id: PlayerRigId) => void;
+  private size = { w: 1, h: 1 };
+  private portrait = false;
+  private lastFrame = 0;
+  private fps = 60;
+  private fpsShown = 0;
+  private fights = 0;
+
+  constructor(private view: View) {
+    this.input = new InputBinder($('surface'), {
+      active: () => this.mode === 'fight' && !this.portrait,
+      interrupt: (reason) => this.pause(reason),
+      togglePause: () => (this.mode === 'fight' ? this.pause('') : this.mode === 'paused' ? this.resume() : undefined),
+      skip: () => this.duel?.skipKnockout(),
+    });
+
+    this.markRig = buildRigList((id) => this.pick(id));
+    $('fight').addEventListener('click', () => this.fight());
+    $('rematch').addEventListener('click', () => this.fight());
+    $('change').addEventListener('click', () => this.menu());
+    $('quit').addEventListener('click', () => this.menu());
+    $('pause').addEventListener('click', () => this.pause(''));
+    $('resume').addEventListener('click', () => this.resume());
+    $('open-settings').addEventListener('click', () => showScreen('settings'));
+    $('close-settings').addEventListener('click', () => showScreen('menu'));
+    $('build').textContent = `Build ${__BUILD_ID__}`;
+    this.bindOptions();
+
+    for (const type of ['resize', 'orientationchange']) window.addEventListener(type, () => this.layout());
+    window.visualViewport?.addEventListener('resize', () => this.layout());
+    document.addEventListener('fullscreenchange', () => this.layout());
+
+    const canvas = this.view.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.pause('The graphics driver was reset. Resume when the picture returns.');
+    });
+
+    this.applySettings();
+    this.menu();
+    this.layout();
+    requestAnimationFrame(this.frame);
+  }
+
+  private bindOptions(): void {
+    const s = this.settings;
+    const bind = (id: string, key: keyof typeof s) => {
+      const el = $<HTMLInputElement>(id);
+      el.checked = s[key];
+      el.addEventListener('change', () => {
+        s[key] = el.checked;
+        saveSettings(s);
+        this.applySettings();
+      });
+    };
+    bind('opt-low', 'low');
+    bind('opt-motion', 'calm');
+    bind('opt-diag', 'diagnostics');
+
+    const goFull = async () => {
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else {
+          await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+          const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+          await o.lock?.('landscape');
+        }
+      } catch {
+        // Neither is required. The page simply stays as it is.
+        $('rotate-note').textContent = 'This browser will not turn the page for you. Switch off rotation lock, then turn the phone.';
+      }
+    };
+    $('fullscreen').addEventListener('click', goFull);
+    $('force-landscape').addEventListener('click', goFull);
+    const supported = !!document.documentElement.requestFullscreen;
+    $('fullscreen').hidden = $('force-landscape').hidden = !supported;
+  }
+
+  private applySettings(): void {
+    this.view.setLowQuality(this.settings.low);
+    this.view.reducedMotion = this.settings.calm;
+    document.body.classList.toggle('calm', this.settings.calm);
+    $('diag').hidden = !this.settings.diagnostics;
+  }
+
+  /** Measure the real viewport and hand button positions to the touch controller. */
+  private layout(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.size = { w, h };
+    this.view.resize(w, h);
+    const portrait = h > w;
+    if (portrait !== this.portrait) {
+      this.portrait = portrait;
+      this.input.clear();
+      if (portrait) this.pause('You turned the phone.');
+    }
+    $('rotate').hidden = !portrait;
+    this.measureControls();
+  }
+
+  private measureControls(): void {
+    const css = getComputedStyle(document.documentElement);
+    const probe = (name: string) => {
+      // env() only resolves inside a real property.
+      const el = $('rotate');
+      el.style.setProperty('scroll-margin-top', css.getPropertyValue(name) || '0px');
+      const v = parseFloat(getComputedStyle(el).scrollMarginTop) || 0;
+      el.style.removeProperty('scroll-margin-top');
+      return v;
+    };
+    const circle = (id: string) => {
+      const r = $(id).getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, r: r.width / 2 };
+    };
+    this.input.touch.layout = {
+      width: this.size.w, height: this.size.h,
+      inset: { left: probe('--sl'), right: probe('--sr'), top: probe('--st'), bottom: probe('--sb') },
+      primary: circle('primary'), boost: circle('boost'),
+    };
+  }
+
+  private pick(id: PlayerRigId): void {
+    this.rig = id;
+    this.markRig(id);
+    this.view.showRig(id);
+  }
+
+  private menu(): void {
+    this.mode = 'menu';
+    this.endDuel();
+    this.hud.hide();
+    showScreen('menu');
+    this.pick(this.rig);
+  }
+
+  private endDuel(): void {
+    this.duel?.dispose();
+    this.duel = null;
+    this.input.clear();
+  }
+
+  private fight(): void {
+    this.endDuel();
+    this.fights += 1;
+    this.duel = new Duel(this.rig, { seed: (Date.now() + this.fights * 7919) >>> 0 });
+    this.view.startDuel(this.duel);
+    this.hud.start(this.duel);
+    this.input.touch.kind = this.duel.player.rig.primary;
+    showScreen(null);
+    this.mode = 'fight';
+    this.loop.resume();
+    this.measureControls();
+    if (this.portrait) this.pause('Turn the phone sideways to fight.');
+  }
+
+  private pause(reason: string): void {
+    if (this.mode !== 'fight') return;
+    this.mode = 'paused';
+    this.loop.pause();
+    this.input.clear();
+    $('pause-why').textContent = reason;
+    showScreen('paused');
+  }
+
+  private resume(): void {
+    if (this.mode !== 'paused' || this.portrait) return;
+    this.input.clear();
+    this.mode = 'fight';
+    this.loop.resume();
+    showScreen(null);
+  }
+
+  private step = (): void => {
+    const duel = this.duel!;
+    const kind = duel.player.rig.primary;
+    const cmd = buildCommand(
+      kind, this.input.touch.sample(performance.now()),
+      this.input.desktop(duel.player.pos, (x, y) => this.view.floorPoint(x, y)), duel.player.turret,
+    );
+    duel.step(cmd);
+    this.react(duel.drainEvents());
+  };
+
+  private react(events: SimEvent[]): void {
+    if (!events.length) return;
+    const duel = this.duel!;
+    this.view.handle(events, duel);
+    this.hud.handle(events, duel, this.view);
+    for (const e of events) {
+      if (e.type === 'hit' && !this.settings.calm && e.hit.damage >= 20) this.loop.hitStop(0.05);
+      if (e.type === 'result') {
+        this.mode = 'result';
+        this.input.clear();
+        fillResult(e.result, this.rig);
+        showScreen('result');
+      }
+    }
+  }
+
+  private frame = (now: number): void => {
+    requestAnimationFrame(this.frame);
+    const real = this.lastFrame ? (now - this.lastFrame) / 1000 : 0;
+    this.lastFrame = now;
+    const dt = Math.min(real, 0.1);
+    if (real > 0) this.fps += (1 / real - this.fps) * 0.08;
+    if (this.portrait) return;
+
+    const duel = this.duel;
+    if (!duel) {
+      this.view.renderShowcase(dt);
+    } else {
+      const running = this.mode === 'fight';
+      const alpha = running ? this.loop.advance(real, this.step) : 1;
+      // Skipping the knockout queues its result outside a step.
+      if (running) this.react(duel.drainEvents());
+      const visual = this.mode === 'paused' ? 0 : dt;
+      this.view.render(duel, alpha, visual);
+      this.hud.update(duel, this.view, this.input.touch, this.size, visual);
+    }
+    if (this.settings.diagnostics && now - this.fpsShown > 250) {
+      this.fpsShown = now;
+      this.diagnose();
+    }
+  };
+
+  /** Read-only summary for the smoke test and for debugging from a console. */
+  snapshot() {
+    const d = this.duel;
+    return {
+      mode: this.mode, rig: this.rig, fights: this.fights, touches: this.input.touch.activeCount,
+      held: { stick: !!this.input.touch.stick, primary: this.input.touch.primaryDown, boost: this.input.touch.boostDown },
+      phase: d?.phase ?? null, time: d?.time ?? 0, intent: d?.foe.intent ?? null, fps: this.fps,
+      robots: d?.robots.map((r) => ({ hp: r.hp, x: r.pos.x, z: r.pos.z, speed: r.speed, ammo: r.ammo, boost: r.boostCooldown })) ?? [],
+    };
+  }
+
+  private diagnose(): void {
+    const d = this.duel;
+    const h = d?.lastHit;
+    $('diag').textContent = [
+      `${this.fps.toFixed(0)} FPS  ${this.view.renderer.info.render.calls} draws`,
+      `touches ${this.input.touch.activeCount}`,
+      `speed ${(d?.player.speed ?? 0).toFixed(1)} m/s`,
+      `last hit ${h ? `${WEAPON_NAMES[h.weapon]} ${h.damage.toFixed(0)} to ${h.target ? 'enemy' : 'you'} (${h.side})` : 'none'}`,
+      __BUILD_ID__,
+    ].join('\n');
+  }
+}
+
+async function boot(): Promise<void> {
+  let view: View;
+  try {
+    view = new View($<HTMLCanvasElement>('stage'));
+  } catch (e) {
+    fail('This browser could not start 3D graphics. Try Chrome, or close other tabs and reload.', e);
+    return;
+  }
+  try {
+    await initPhysics();
+  } catch (e) {
+    fail('The physics engine did not load. Reload the page to try again.', e);
+    return;
+  }
+  try {
+    const app = new App(view);
+    Object.assign(window, { scrapbreakers: () => app.snapshot() });
+    $('boot').hidden = true;
+  } catch (e) {
+    fail('The game could not start.', e);
+  }
+}
+
+void boot();
