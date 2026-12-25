@@ -26,7 +26,7 @@ M1 and M2 were approved after phone playtests. M3 was merged on the owner's word
 - One hull for the whole run, with 15% back after a win. A defeat or a draw ends it, and gear and scrap are gone.
 - You start with 10 scrap. A win pays 20, an elite 35, the boss 50. You also take one surviving part, or 12 scrap.
 - Outlined parts have 30 durability. A hit on one takes the full amount and passes half to the hull.
-- Elites and bosses also give one of three modifiers, kept for the run. At least one always works with your build.
+- Elites and bosses also give one of three modifiers, kept for the run. As long as you lack one that works with your build, one is offered.
 - The shop sells three parts and one modifier, repairs a quarter of the hull for 15, and restocks for 5, then 10, then 15.
 - Best run: most wins, then most elites, then the shortest fighting time.
 - A fight cut short starts again from its beginning. Rewards and shop shelves stay the same after a reload.
