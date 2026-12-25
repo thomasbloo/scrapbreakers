@@ -1,6 +1,7 @@
 import { MODS } from '../config/mods';
 import { PART_IDS } from '../config/parts';
-import { PLAYER_RIGS, RIGS, type PlayerRigId } from '../config/tuning';
+import { LEVELS } from '../config/levels';
+import { PLAYER_RIGS, RIGS, SECRET_RIG, type PlayerRigId } from '../config/tuning';
 import type { RunState } from '../run/run';
 import type { Record as Best, Score } from '../run/save';
 import type { Duel, DuelResult, WeaponId, WeaponTally } from '../sim/duel';
@@ -15,6 +16,15 @@ export function showScreen(id: ScreenId | null): void {
   if (id === 'paused' || id === 'settings') $(id).querySelector('.slot')!.append($('options'));
 }
 
+/** The bonus rig says how to earn it until it is earned. */
+export function markLocked(locked: boolean): void {
+  const card = $('rigs').querySelector<HTMLElement>(`[data-rig=${SECRET_RIG}]`)!;
+  card.classList.toggle('locked', locked);
+  card.querySelector('span')!.textContent = locked ? 'Beat a boss first' : RIGS[SECRET_RIG].signature;
+}
+
+export const isLocked = (id: PlayerRigId, level: number): boolean => id === SECRET_RIG && level < 1;
+
 export function buildRigList(onPick: (id: PlayerRigId) => void): (id: PlayerRigId) => void {
   const list = $('rigs');
   const stat = (label: string, value: number, max: number) =>
@@ -26,13 +36,14 @@ export function buildRigList(onPick: (id: PlayerRigId) => void): (id: PlayerRigI
     b.dataset.rig = id;
     b.setAttribute('role', 'radio');
     b.innerHTML = `<div><b>${r.name}</b><span>${r.signature}</span></div>
-      <dl>${stat('Health', r.hp, 160)}${stat('Speed', r.maxSpeed, 11)}${stat('Mass', r.mass, 16)}</dl>`;
+      <dl>${stat('Health', r.hp, 160)}${stat('Speed', r.maxSpeed, 12)}${stat('Mass', r.mass, 16)}</dl>`;
     b.addEventListener('click', () => onPick(id));
     list.append(b);
   }
   return (id) => {
     for (const el of list.children) el.setAttribute('aria-checked', String((el as HTMLElement).dataset.rig === id));
-    $('hint').textContent = RIGS[id].hint;
+    $('hint').textContent = $('rigs').querySelector(`[data-rig=${id}]`)!.classList.contains('locked')
+      ? 'Beat a boss to take the Magpie on a run. Try it now in a single fight.' : RIGS[id].hint;
   };
 }
 
@@ -51,19 +62,23 @@ function table(title: string, tally: Partial<Record<WeaponId, WeaponTally>>, sel
 const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 const figure = (k: string, v: string): string => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-const scoreLine = (s: Pick<Score, 'wins' | 'elites' | 'time'>): string => `${plural(s.wins, 'win')}, ${plural(s.elites, 'elite')}, ${clock(s.time)}`;
+const scoreLine = (s: Pick<Score, 'wins' | 'elites' | 'time' | 'level'>): string => `${s.level ? `level ${s.level + 1}, ` : ''}${plural(s.wins, 'win')}, ${plural(s.elites, 'elite')}, ${clock(s.time)}`;
 
 /** Menu state that depends on what is saved. */
-export function fillMenu(saved: RunState | null, record: Best, lasting: boolean): void {
+export function fillMenu(saved: RunState | null, record: Best, lasting: boolean, level: number): void {
+  $('level').hidden = record.level < 1;
+  $('level').innerHTML = `${LEVELS[level]!.name}, tap to change<small>${LEVELS[level]!.rule}</small>`;
   $('tagline').textContent = !lasting ? 'This browser blocks saving. Keep the page open.' : record.best ? `Best: ${scoreLine(record.best)}. Parts found: ${record.discovered.length}/${PART_IDS.length}`
     : 'Six fights to the boss, on one hull.';
-  $('fight').innerHTML = saved ? `Continue run<small>${RIGS[saved.rig].name}, fight ${saved.fight}</small>` : 'Start run';
+  $('fight').innerHTML = saved ? `Continue run<small>${RIGS[saved.rig].name}, ${saved.level ? `level ${saved.level + 1}, ` : ''}fight ${saved.fight}</small>` : 'Start run';
   $('new-run').hidden = !saved;
   $('new-run').textContent = 'New run';
 }
 
 /** The boss is down. Stop here, or see how far it goes. */
-export function fillCrown(s: RunState, best: boolean): void {
+export function fillCrown(s: RunState, best: boolean, opened: number | null): void {
+  $('crown-open').hidden = opened === null;
+  if (opened !== null) $('crown-open').textContent = `${opened === 1 ? 'Magpie unlocked. ' : ''}${LEVELS[opened]!.name} unlocked: ${LEVELS[opened]!.rule[0]!.toLowerCase()}${LEVELS[opened]!.rule.slice(1)}`;
   $('crown-title').textContent = `${RIGS[s.options[s.picked]!.foes[0]!.id].name} down`;
   $('crown-line').textContent = `${best ? 'Your best run yet. ' : ''}Stop now with this result, or fight on for a higher score with everything you have built.`;
   $('crown-figures').innerHTML = figure('Fights won', String(s.wins)) + figure('Elites', String(s.elites)) + figure('Fighting time', clock(s.time));

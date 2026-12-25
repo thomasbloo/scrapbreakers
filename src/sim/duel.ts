@@ -144,6 +144,8 @@ export interface DuelOptions {
   mods?: readonly ModId[];
   /** How many team mates may attack at once. */
   attackers?: number;
+  /** Seconds to take off the time before the ring closes. */
+  hurry?: number;
 }
 
 /** A complete, self-contained fight. Robot 0 is the player. Restarting means building a new one. */
@@ -203,7 +205,7 @@ export class Duel {
       parts: options.salvage ? options.enemyParts ?? ENEMY_LOADOUTS[foeId][0]! : [],
     }];
     this.freeForAll = !!options.freeForAll && specs.length > 1;
-    this.extraTime = CROWD.extraTime * (specs.length - 1) + (specs.some((e) => BOSSES.includes(e.id)) ? CROWD.bossTime : 0);
+    this.extraTime = -(options.hurry ?? 0) + CROWD.extraTime * (specs.length - 1) + (specs.some((e) => BOSSES.includes(e.id)) ? CROWD.bossTime : 0);
 
     const make = (rig: RigDef, index: number, at: Vec2, fittings: Fitting[], wear: Wear) => {
       const k = this.arena.scale;
@@ -568,6 +570,8 @@ export class Duel {
     // Team mates bump, but do not hurt each other.
     if (friends) return;
     for (const [target, source, s, spiked, mount] of [[a, b, -1, bite[1], c.mountA], [b, a, 1, bite[0], c.mountB]] as const) {
+      // Whoever is reeled in arrives without a run-up, so its weight does the magnet's owner no harm.
+      if (this.time < target.reelUntil && !spiked) continue;
       const dir = { x: n.x * s, z: n.z * s };
       const flank = !!spiked && isFlank(target.heading, { x: -dir.x, z: -dir.z });
       const scale = source.rig.spikeScale[flank ? 'flank' : 'front'];
@@ -878,8 +882,21 @@ export class Duel {
     p.active += dt;
     if (live && !r.dead) {
       for (const foe of this.hostiles(r)) this.pullToward(foe, r.pos, MAGNET, dt);
+      this.callMines(r, dt);
+      r.reelUntil = this.time + MAGNET.cushion;
     }
     if (p.active >= MAGNET.duration - 1e-6) p.active = -1;
+  }
+
+  /** A running magnet also flings that robot's own armed mines at whoever is nearest to each. */
+  private callMines(r: Robot, dt: number): void {
+    for (const m of this.mines) {
+      if (m.owner !== r.index || m.age < MINE.arm || Math.hypot(m.pos.x - r.pos.x, m.pos.z - r.pos.z) > MAGNET.range) continue;
+      const near = this.hostiles(r).map((foe) => ({ foe, d: Math.hypot(foe.pos.x - m.pos.x, foe.pos.z - m.pos.z) })).sort((a, b) => a.d - b.d)[0];
+      if (!near || near.d > MAGNET.range || !this.clear(m.pos, near.foe.pos)) continue;
+      const step = Math.min(near.d, MAGNET.mineSpeed * dt) / (near.d || 1);
+      m.pos = { x: m.pos.x + (near.foe.pos.x - m.pos.x) * step, z: m.pos.z + (near.foe.pos.z - m.pos.z) * step };
+    }
   }
 
   private pullToward(foe: Robot, to: Vec2, rule: { range: number; gap: number; speed: number; accel: number }, dt: number): void {
@@ -933,7 +950,7 @@ export class Duel {
       const dir = { x: -dx / l, z: -dz / l };
       this.events.push({ type: 'blast', at: m.pos });
       this.lightOilNear(m.pos, 1, m.owner);
-      this.damage(target, m.owner, 'mine', MINE.damage, m.pos, dir, 0);
+      this.damage(target, m.owner, 'mine', MINE.damage * (this.robots[m.owner]!.rig.mineScale ?? 1), m.pos, dir, 0);
       this.pushRobot(target, dir, MINE.push * clamp(10 / target.rig.mass, 0.6, 1.3));
       target.boostLeft = 0;
       target.stagger = Math.max(target.stagger, MINE.stagger);

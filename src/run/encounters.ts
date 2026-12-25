@@ -2,6 +2,7 @@ import type { ArenaId } from '../config/arenas';
 import { ENEMY_LOADOUTS, PARTS, type Fitting } from '../config/parts';
 import { HAZARD_ARENAS, RUN, THREAT, type Tier } from '../config/run';
 import { BOSSES, RIGS, type EnemyId } from '../config/tuning';
+import { rulesOf } from '../config/levels';
 import type { EnemySpec } from '../sim/duel';
 import { makeRng } from '../sim/math';
 
@@ -19,6 +20,16 @@ const pick = <T>(rng: Rng, list: readonly T[]): T => list[Math.floor(rng() * lis
 /** A separate stream for each decision, so one choice never disturbs another. */
 export const stream = (seed: number, fight: number, topic: number): Rng =>
   makeRng((seed ^ Math.imul(fight, 0x9e3779b1) ^ Math.imul(topic, 0x85ebca6b)) >>> 0);
+
+/** What may be bolted on as well at higher levels. All of it works without a driver's help. */
+const SPARE_GEAR: Fitting[] = [
+  { part: 'saw', mount: 'left' }, { part: 'saw', mount: 'right' }, { part: 'plate', mount: 'left' }, { part: 'plate', mount: 'right' }, { part: 'coil', mount: 'roof' },
+];
+
+function addGear(rng: Rng, kit: Fitting[]): Fitting[] {
+  const free = SPARE_GEAR.filter((x) => !kit.some((f) => f.mount === x.mount || f.part === x.part));
+  return free.length ? [...kit, pick(rng, free)] : kit;
+}
 
 function meet(rng: Rng, ids: EnemyId[], tier: Tier, arena: ArenaId, freeForAll = false): Encounter {
   const alone = ids.length === 1;
@@ -39,7 +50,21 @@ function meet(rng: Rng, ids: EnemyId[], tier: Tier, arena: ArenaId, freeForAll =
 const bossOf = (seed: number, fight: number): EnemyId => pick(stream(seed, fight, 3), BOSSES);
 
 /** The choices on the road to a given fight. The same seed always deals the same ones. */
-export function encountersFor(seed: number, fight: number): Encounter[] {
+export function encountersFor(seed: number, fight: number, level = 0): Encounter[] {
+  const plain = deal(seed, fight);
+  const rules = rulesOf(level);
+  // Its own stream, so the road itself is the same at every level.
+  const rng = stream(seed, fight, 4);
+  return plain.map((e) => {
+    if (e.tier === 'boss') {
+      const room = e.foes.length < RUN.maxFoes && fight === RUN.boss;
+      return rules.escort && room ? { ...e, foes: [...e.foes, { id: 'drone' as const, parts: ENEMY_LOADOUTS.drone[0]! }] } : e;
+    }
+    return rules.extraPart && e.foes.length === 1 ? { ...e, foes: [{ ...e.foes[0]!, parts: addGear(rng, e.foes[0]!.parts) }] } : e;
+  });
+}
+
+function deal(seed: number, fight: number): Encounter[] {
   const rng = stream(seed, fight, 1);
   const arenas = [...HAZARD_ARENAS].sort(() => rng() - 0.5);
   const [a, b] = arenas as [ArenaId, ArenaId];

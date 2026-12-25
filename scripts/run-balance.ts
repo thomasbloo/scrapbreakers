@@ -1,6 +1,7 @@
 // Headless runs with scripted drivers. Guides tuning only.
-//   run-balance.ts <rig> [runs]            whole runs, up to fight 12
+//   run-balance.ts <rig> [runs] [level]    whole runs, up to fight 12
 //   run-balance.ts <rig> each [fights] [n,n]     every encounter on its own, at full health with stock gear
+import { rulesOf } from '../src/config/levels';
 import { RUN } from '../src/config/run';
 import { BLADE, CANNON, SIM, type PlayerRigId } from '../src/config/tuning';
 import { encounterName, specsFor, type Encounter } from '../src/run/encounters';
@@ -93,6 +94,15 @@ function makeDriver(skill: Skill, rng: () => number) {
       const lean = Math.max(-1, Math.min(1.2, (r - 1.9) / 1.6));
       goal = { x: p.pos.x + (u.z * s + u.x * lean) * 4, z: p.pos.z + (-u.x * s + u.z * lean) * 4 };
     }
+    const layer = p.actions[0]?.kind === 'magnet';
+    let turnAway = false;
+    if (layer && !lane && !cutting && !urgent) {
+      // Close in, turn tail, boost, and pull whoever follows over what was left behind.
+      turnAway = r < 6.5;
+      const s = lateral >= 0 ? 1 : -1;
+      const swing = (r - 4.6) * 0.8;
+      goal = { x: p.pos.x + (dz * s - dx * swing) / r * 4, z: p.pos.z + (-dx * s - dz * swing) / r * 4 };
+    }
     goal = clampInside(goal, 1.4, d.zone);
     const h = headingOf(goal.x - p.pos.x, goal.z - p.pos.z) + wander;
     cmd.move = forward(h);
@@ -102,6 +112,12 @@ function makeDriver(skill: Skill, rng: () => number) {
     if (p.actions[0]?.kind === 'gun' && r < CANNON.range) {
       cmd.aim = headingOf(-dx, -dz) + wander * 0.35;
       cmd.fire = true;
+    }
+    if (layer) {
+      const n = forward(p.heading);
+      if (turnAway && p.boostCooldown <= 0 && (n.x * dx + n.z * dz) / r > -0.4 && insideMargin({ x: p.pos.x + n.x * 5, z: p.pos.z + n.z * 5 }, d.zone) > 0) cmd.boost = true;
+      cmd.attack = r < 7.5 && rng() < skill.press
+        && d.mines.filter((m) => m.owner === 0 && m.age > 0.5 && Math.hypot(m.pos.x - p.pos.x, m.pos.z - p.pos.z) < 8).length >= 2;
     }
     if (p.actions[0]?.kind === 'handbrake') cmd.hold = !lane && bearing > 1.2 && !(skill.dodge && ['spinwarn', 'whirl', 'intake', 'suck', 'ignite', 'burn', 'windup', 'spinup', 'press'].includes(foe.intent));
     if (skill.keep) {
@@ -122,6 +138,8 @@ await initPhysics();
 const rig = (process.argv[2] ?? 'gladiator') as PlayerRigId;
 const each = process.argv[3] === 'each';
 const N = Number(process.argv[each ? 4 : 3] ?? (each ? 16 : 24));
+/** Whole runs only: difficulty from 0. */
+const level = each ? 0 : Number(process.argv[4] ?? 0);
 const med = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1]!.toFixed(0) : '-');
 
 function fight(e: Encounter, n: number, seed: number, skill: Skill, extra: Partial<DuelOptions> = {}) {
@@ -175,11 +193,11 @@ if (each) {
     let fought = 0;
     let lostParts = 0;
     for (let seed = 1; seed <= N; seed++) {
-      const run = Run.start(rig, seed * 977);
+      const run = Run.start(rig, seed * 977, level);
       for (let guard = 0; guard < 200 && !run.over && run.state.wins < 12; guard++) {
         const s = run.state;
         if (s.phase === 'fight') {
-          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods, wear: s.fight >= RUN.wearFrom });
+          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods, wear: s.fight >= RUN.wearFrom, attackers: run.attackers, hurry: rulesOf(level).hurry });
           fought += 1;
           lostParts += r.lost.length;
           run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost });

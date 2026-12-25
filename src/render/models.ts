@@ -193,6 +193,21 @@ function gunnerBody(): THREE.BufferGeometry {
   return k.build();
 }
 
+/** Low and pointed, with a split tail over the mine rack. */
+function magpieBody(): THREE.BufferGeometry {
+  const k = new Kit();
+  k.slab(hullOutline(0.56, 1.1, 0.95, 0.18, 0.4, 0.75), 0.24, 0.62, 0.05, PAINT.amber);
+  k.slab(hullOutline(0.36, 0.5, 0.7, 0.16, 0.26, 0.3), 0.62, 0.82, 0.07, PAINT.soot);
+  k.box([0.16, 0.03, 0.6], PAINT.ivory, { at: [0, 0.64, 0.78] });
+  k.pair([0.3, 0.1, 0.9], PAINT.soot, { at: [0.62, 0.6, -0.1], rot: [0, 0, -0.16] });
+  k.pair([0.32, 0.04, 0.3], PAINT.ivory, { at: [0.63, 0.67, 0.12], rot: [0, 0, -0.16] });
+  k.pair([0.07, 0.44, 0.42], PAINT.amber, { at: [0.52, 0.86, -0.8], rot: [0.25, 0, -0.35] });
+  k.pair([0.08, 0.12, 0.3], PAINT.ivory, { at: [0.6, 1.06, -0.86], rot: [0.25, 0, -0.35] });
+  k.cyl(0.32, 0.36, 0.1, PAINT.darkSteel, { at: [0, 0.86, 0] }, 14);
+  fittings(k, 0.56, 0.86, PAINT.steel);
+  return k.build();
+}
+
 function turretGeometry(c: Livery): THREE.BufferGeometry {
   const k = new Kit();
   k.slab(hullOutline(0.34, 0.36, 0.42, 0.2, 0.24, 0.16), -0.02, 0.3, 0.07, c.accent);
@@ -564,7 +579,7 @@ function sawDisc(c: Livery): THREE.BufferGeometry {
 }
 
 /** Top of each hull, where roof parts stand. */
-const DECK: Record<RigId, number> = { gladiator: 1.02, juggernaut: 1.12, gunner: 0.98, rammer: 1.14, sidewinder: 1.0, mauler: 1.5, marksman: 0.86, drone: 0.82, bruiser: 1.24, bulwark: 1.3, harvester: 1.9, torch: 1.08, welder: 1.2, cyclone: 1.9 };
+const DECK: Record<RigId, number> = { gladiator: 1.02, juggernaut: 1.12, gunner: 0.98, magpie: 0.92, rammer: 1.14, sidewinder: 1.0, mauler: 1.5, marksman: 0.86, drone: 0.82, bruiser: 1.24, bulwark: 1.3, harvester: 1.9, torch: 1.08, welder: 1.2, cyclone: 1.9 };
 /** Height at which every arm sweeps, and how far a side arm's pivot sits from the centre. */
 export const ARM = { y: 1.12, sideOffset: 0.55 };
 
@@ -677,7 +692,7 @@ function lights(id: RigId): THREE.BufferGeometry {
     k.pair([0.26, 0.07, 0.06], 0xff3b20, { at: [0.3, 0.98, 0.42], rot: [0, 0, 0.35] });
     k.pair([0.16, 0.08, 0.05], 0xff3b20, { at: [0.36, 0.5, -1.17] });
   } else {
-    const [x, z, back] = id === 'juggernaut' ? [0.5, 0.42, 1.27] : id === 'gunner' ? [0.24, 1.16, 1.07] : [0.4, 1.26, 1.17];
+    const [x, z, back] = id === 'juggernaut' ? [0.5, 0.42, 1.27] : id === 'gunner' ? [0.24, 1.16, 1.07] : id === 'magpie' ? [0.2, 1.08, 0.97] : [0.4, 1.26, 1.17];
     k.pair([0.16, 0.09, 0.05], 0xfff2c4, { at: [x, id === 'juggernaut' ? 0.98 : 0.56, z] });
     k.pair([0.14, 0.07, 0.05], 0xff6a3a, { at: [0.4, 0.5, -back] });
   }
@@ -685,7 +700,7 @@ function lights(id: RigId): THREE.BufferGeometry {
 }
 
 const BODIES: Record<RigId, () => THREE.BufferGeometry> = {
-  gladiator: gladiatorBody, juggernaut: juggernautBody, gunner: gunnerBody, rammer: rammerBody,
+  gladiator: gladiatorBody, juggernaut: juggernautBody, gunner: gunnerBody, magpie: magpieBody, rammer: rammerBody,
   sidewinder: sidewinderBody, mauler: maulerBody, marksman: marksmanBody, drone: droneBody,
   bruiser: bruiserBody, bulwark: bulwarkBody, harvester: harvesterBody, torch: torchBody, welder: welderBody, cyclone: cycloneBody,
 };
@@ -707,7 +722,7 @@ export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] 
 
   const width = RIGS[id].mass >= 14 ? 0.42 : RIGS[id].mass <= 9 ? 0.28 : 0.34;
   const track = {
-    gladiator: 0.88, juggernaut: 0.94, gunner: 0.86, rammer: 0.9, sidewinder: 0.84, mauler: 1.0,
+    gladiator: 0.88, juggernaut: 0.94, gunner: 0.86, magpie: 0.8, rammer: 0.9, sidewinder: 0.84, mauler: 1.0,
     marksman: 0.84, drone: 0.58, bruiser: 0.94, bulwark: 0.98, harvester: 1.18, torch: 0.9, welder: 0.8, cyclone: 1.1,
   }[id];
   const axle = id === 'drone' ? 0.5 : id === 'harvester' ? 0.9 : 0.72;

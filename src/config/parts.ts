@@ -72,7 +72,7 @@ export const PARTS: Record<PartId, PartDef> = {
   },
   magnet: {
     id: 'magnet', name: 'Magnet', mounts: ['roof'], mass: 2, power: 3, action: 'magnet', price: RARE,
-    effect: 'Button. Drags an enemy within 8 m toward you.',
+    effect: 'Button. Drags enemies within 8 m toward you, and flings your mines at them.',
     size: { half: 0.45, depth: 0.7 }, solid: false,
   },
   mines: {
@@ -195,6 +195,7 @@ export const STOCK: Record<PlayerRigId, Fitting[]> = {
   gladiator: [{ part: 'swing', mount: 'front' }],
   juggernaut: [{ part: 'spikes', mount: 'front' }],
   gunner: [{ part: 'cannon', mount: 'roof' }],
+  magpie: [{ part: 'magnet', mount: 'roof' }, { part: 'mines', mount: 'rear' }],
 };
 
 const massOf = (fittings: Fitting[]): number => fittings.reduce((s, f) => s + PARTS[f.part].mass, 0);
@@ -299,6 +300,7 @@ export const PREFERENCE: Record<PlayerRigId, PartId[]> = {
   gladiator: ['saw', 'cannon', 'flail', 'flamer', 'piston', 'spikes', 'repair', 'magnet', 'afterburner', 'mines', 'coil', 'plate', 'swing'],
   juggernaut: ['saw', 'cannon', 'swing', 'flamer', 'afterburner', 'flail', 'repair', 'mines', 'magnet', 'coil', 'plate', 'spikes', 'piston'],
   gunner: ['cannon', 'afterburner', 'piston', 'repair', 'mines', 'coil', 'saw', 'flamer', 'magnet', 'flail', 'spikes', 'swing', 'plate'],
+  magpie: ['saw', 'spikes', 'swing', 'piston', 'flamer', 'plate', 'cannon', 'coil', 'afterburner', 'repair', 'flail', 'magnet', 'mines'],
 };
 
 export const INTRO: Record<EnemyId, string> = {

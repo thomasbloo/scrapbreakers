@@ -1,6 +1,6 @@
 // Every gameplay number lives here. Units: metres, seconds, degrees, HP.
 
-export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner';
+export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner' | 'magpie';
 export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'torch' | 'welder' | 'drone' | 'bruiser' | 'bulwark' | 'harvester' | 'cyclone';
 export type RigId = PlayerRigId | EnemyId;
 /** What an action button does. The brake belongs to a chassis, the rest to equipment. */
@@ -29,6 +29,8 @@ export interface RigDef {
   armor?: Partial<Record<'front' | 'left' | 'right' | 'rear', number>>;
   /** Share of cannon damage a bullet screen on the nose stops. */
   screen?: number;
+  /** Mines this rig lays hit this much harder. */
+  mineScale?: number;
   /** What fitted wheels and engine do. Missing on a plain chassis. */
   drive?: DriveKit;
   signature: string;
@@ -75,6 +77,14 @@ export const RIGS: Record<RigId, RigDef> = {
     brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Roof cannon',
     hint: 'Hold and drag GUN to aim: full damage. A quick tap aims itself but hits softer.',
+  },
+  magpie: {
+    id: 'magpie', name: 'Magpie', hp: 100, mass: 8, maxSpeed: 12, turnDeg: 300,
+    half: { x: 0.8, z: 1.05 },
+    boost: { mult: 1.5, duration: 0.26, cooldown: 1.9, steer: 2.4, grip: 30 },
+    brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 }, mineScale: 1.7,
+    signature: 'Magnet and mines',
+    hint: 'Every BOOST drops a mine. Lay two or three, then PULL to slam them into your target.',
   },
   rammer: {
     id: 'rammer', name: 'Rammer', hp: 220, mass: 11, maxSpeed: 7, turnDeg: 190,
@@ -160,7 +170,9 @@ export const RIGS: Record<RigId, RigDef> = {
 
 export const BOSSES: EnemyId[] = ['harvester', 'cyclone'];
 
-export const PLAYER_RIGS: PlayerRigId[] = ['gladiator', 'juggernaut', 'gunner'];
+export const PLAYER_RIGS: PlayerRigId[] = ['gladiator', 'juggernaut', 'gunner', 'magpie'];
+/** Has to be earned: beat a boss with any other rig. */
+export const SECRET_RIG: PlayerRigId = 'magpie';
 
 export const SIM = { dt: 1 / 60, maxCatchUpSteps: 5 };
 
@@ -200,7 +212,7 @@ export const SHOVE = {
   windup: 0.07, extended: 0.3, halfArcDeg: 32, reach: 2.95, damage: 6, speed: 13, stagger: 0.5, recoil: 2.5, cooldown: 2,
 };
 
-export const MAGNET = { duration: 0.6, range: 8, accel: 62, speed: 9, gap: 2.4, cooldown: 5 };
+export const MAGNET = { duration: 0.6, range: 8, accel: 62, speed: 9, gap: 2.4, cooldown: 5, mineSpeed: 15, cushion: 0.4 };
 
 /** Hold it on something close. Burning too long locks it until it is cold again. */
 export const FLAME = { range: 3.9, halfDeg: 20, damage: 4, interval: 0.15, burn: 1.8, cool: 2 };

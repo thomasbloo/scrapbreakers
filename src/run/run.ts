@@ -1,5 +1,6 @@
 import { MODS, MOD_IDS, MOD_RULES, type ModId } from '../config/mods';
 import { CHASSIS_IDS, GEAR_IDS, PARTS, PREFERENCE, STOCK, fitRig, isArmed, type Fitting, type Mount, type PartId } from '../config/parts';
+import { rulesOf } from '../config/levels';
 import { RUN } from '../config/run';
 import { RIGS, type PlayerRigId, type RigDef } from '../config/tuning';
 import { encountersFor, stream, type Encounter } from './encounters';
@@ -61,6 +62,8 @@ export interface RunState {
   readonly shop: Shop | null;
   /** Which way was taken at each fight so far. Missing in saves from older builds. */
   readonly trail?: readonly (number | null)[];
+  /** Difficulty, counted from 0. */
+  readonly level?: number;
 }
 
 const refuse = (reason: string): Plan => ({ ok: false, reason, remove: null });
@@ -81,15 +84,18 @@ export class Run {
     this.s = from.loadout.broken ? from : { ...from, loadout: { ...from.loadout, broken: [] } };
   }
 
-  static start(rig: PlayerRigId, seed: number): Run {
+  static start(rig: PlayerRigId, seed: number, level = 0): Run {
     return new Run({
-      version: 1, seed: seed >>> 0, rig, fight: 1, phase: 'fight', options: encountersFor(seed >>> 0, 1), picked: 0,
+      version: 1, seed: seed >>> 0, rig, fight: 1, phase: 'fight', options: encountersFor(seed >>> 0, 1, level), picked: 0, level,
       loadout: { hp: RIGS[rig].hp, fittings: STOCK[rig], spares: [], broken: [], scrap: RUN.startScrap },
       mods: [], wins: 0, elites: 0, time: 0, broken: [], offers: [], choice: null, modOffers: [], shop: null, trail: [0],
     });
   }
 
   get state(): RunState { return this.s; }
+  get level(): number { return this.s.level ?? 0; }
+  /** Two of a team may attack at once. */
+  get attackers(): number { return this.s.fight >= RUN.pairsFrom || rulesOf(this.level).pairs ? 2 : 1; }
   get rig(): PlayerRigId { return this.s.rig; }
   get phase(): Phase { return this.s.phase; }
   get loadout(): Loadout { return this.s.loadout; }
@@ -137,7 +143,7 @@ export class Run {
     if (!report.won) return this.set({ phase: 'lost', time, loadout: { ...s.loadout, hp: Math.max(0, report.hp) } }, 'final');
     const { tier } = this.encounter;
     const loadout: Loadout = {
-      ...this.damaged(s.loadout, report.lost ?? []), scrap: s.loadout.scrap + RUN.payout[tier], hp: Math.min(this.maxHp, report.hp + this.maxHp * RUN.healOnWin),
+      ...this.damaged(s.loadout, report.lost ?? []), scrap: s.loadout.scrap + RUN.payout[tier], hp: Math.min(this.maxHp, report.hp + this.maxHp * RUN.healOnWin * rulesOf(this.level).healShare),
     };
     const intact = report.parts.filter((p) => p.intact).map((p) => p.part);
     return this.set({
@@ -305,7 +311,7 @@ export class Run {
   private toRoute(change: Partial<RunState>): boolean {
     const fight = this.s.fight + 1;
     return this.set({
-      ...change, phase: 'route', fight, options: encountersFor(this.s.seed, fight), picked: 0, choice: null, offers: [], broken: [], modOffers: [],
+      ...change, phase: 'route', fight, options: encountersFor(this.s.seed, fight, this.level), picked: 0, choice: null, offers: [], broken: [], modOffers: [],
     }, 'remember');
   }
 

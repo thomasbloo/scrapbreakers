@@ -399,7 +399,7 @@ describe('saving', () => {
     const none = new SaveFile(blocked);
     none.saveRun(s);
     expect(none.loadRun()).toBeNull();
-    expect(none.loadRecord()).toEqual({ best: null, discovered: [] });
+    expect(none.loadRecord()).toEqual({ best: null, discovered: [], level: 0 });
     expect(new SaveFile(null).settle(s)).toBe(true);
   });
 

@@ -29,7 +29,7 @@ export function drawMap(s: RunState): string {
   const from = s.fight <= RUN.boss ? 1 : s.fight - 2;
   const columns = Array.from({ length: SHOWN }, (_, i) => {
     const fight = from + i;
-    const options = fight === s.fight ? s.options : encountersFor(s.seed, fight);
+    const options = fight === s.fight ? s.options : encountersFor(s.seed, fight, s.level);
     const taken = fight === s.fight ? s.picked : fight < s.fight ? s.trail?.[fight - 1] ?? null : null;
     return { fight, taken, options, x: 22 + i * STEP, y: options.map((_, k) => TOP + (options.length > 1 ? (k - 0.5) * GAP : 0) + 8) };
   });

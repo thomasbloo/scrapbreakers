@@ -1,21 +1,31 @@
 import { ARENA_IDS } from '../config/arenas';
+import { TOP_LEVEL } from '../config/levels';
 import { MOD_IDS } from '../config/mods';
 import { PARTS, SLOTS, type PartId } from '../config/parts';
+import { RUN } from '../config/run';
 import { PLAYER_RIGS, RIGS, type PlayerRigId } from '../config/tuning';
 import type { RunState } from './run';
 
 /** The parts of browser storage this needs, so tests can hand in their own. */
 export interface Store { getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }
 
-export interface Score { wins: number; elites: number; time: number; rig: PlayerRigId }
-export interface Record { best: Score | null; discovered: PartId[] }
+export interface Score { wins: number; elites: number; time: number; rig: PlayerRigId; /** Counted from 0. */ level?: number }
+export interface Record {
+  best: Score | null;
+  discovered: PartId[];
+  /** Bosses beaten that count: each one opens the next level. */
+  level: number;
+}
 
 const RUN_KEY = 'scrapbreakers.run';
 const RECORD_KEY = 'scrapbreakers.record';
 
-/** Victories first, then elites, then the shorter time spent fighting. */
-export const beats = (a: Score, b: Score | null): boolean =>
-  !b || a.wins > b.wins || (a.wins === b.wins && (a.elites > b.elites || (a.elites === b.elites && a.time < b.time)));
+/** Victories first, then the harder level, then elites, then the shorter time spent fighting. */
+export const beats = (a: Score, b: Score | null): boolean => {
+  if (!b) return true;
+  const by = [a.wins - b.wins, (a.level ?? 0) - (b.level ?? 0), a.elites - b.elites, b.time - a.time];
+  return (by.find((d) => d !== 0) ?? 0) > 0;
+};
 
 const isPart = (p: unknown): p is PartId => typeof p === 'string' && p in PARTS;
 
@@ -31,6 +41,7 @@ function sound(s: RunState): boolean {
     && s.mods.every((m) => MOD_IDS.includes(m)) && s.modOffers.every((m) => MOD_IDS.includes(m))
     && !!s.options[s.picked] && s.options.every((e) => ARENA_IDS.includes(e.arena) && e.foes.length > 0 && e.foes.every((f) => f.id in RIGS && f.parts.every((p) => isPart(p.part))))
     && s.offers.every((o) => (o.kind !== 'part' && o.kind !== 'mend') || isPart(o.part))
+    && (s.level === undefined || (Number.isInteger(s.level) && s.level >= 0 && s.level <= TOP_LEVEL))
     && (s.trail === undefined || Array.isArray(s.trail))
     && (s.phase !== 'shop' || (!!s.shop && s.shop.parts.every((p) => p === null || isPart(p))));
 }
@@ -76,16 +87,27 @@ export class SaveFile {
     const r = this.read<Partial<Record>>(RECORD_KEY);
     const b = r?.best;
     const fine = b && [b.wins, b.elites, b.time].every(Number.isFinite) && PLAYER_RIGS.includes(b.rig);
-    return { best: fine ? b : null, discovered: Array.isArray(r?.discovered) ? r.discovered.filter(isPart) : [] };
+    const best = fine ? b : null;
+    // A record from before levels existed still shows that the boss fell.
+    const level = Number.isInteger(r?.level) ? Math.min(TOP_LEVEL, Math.max(0, r!.level!)) : best && best.wins >= RUN.boss ? 1 : 0;
+    return { best, discovered: Array.isArray(r?.discovered) ? r.discovered.filter(isPart) : [], level };
   }
 
   /** Note a finished run and what it owned. Returns whether it is a new best. */
   settle(s: RunState): boolean {
     const old = this.loadRecord();
-    const score: Score = { wins: s.wins, elites: s.elites, time: s.time, rig: s.rig };
+    const score: Score = { wins: s.wins, elites: s.elites, time: s.time, rig: s.rig, level: s.level ?? 0 };
     const best = s.wins > 0 && beats(score, old.best);
     this.write(RECORD_KEY, { ...old, best: best ? score : old.best });
     return best;
+  }
+
+  /** The boss of this level is down. Returns the level that opens, or null if nothing new does. */
+  conquer(level: number): number | null {
+    const old = this.loadRecord();
+    if (level < old.level || old.level >= TOP_LEVEL) return null;
+    this.write(RECORD_KEY, { ...old, level: level + 1 });
+    return level + 1;
   }
 
   discover(parts: PartId[]): void {
