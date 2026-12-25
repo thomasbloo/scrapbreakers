@@ -1,6 +1,6 @@
 import { TRACK, inRect, sawAt } from '../config/arenas';
 import {
-  BRUISER_AI as BR, CANNON, CYCLONE_AI as CY, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW, TORCH_AI as TO, WELDER_AI as WE,
+  BOSS_CHASE, BRUISER_AI as BR, CANNON, CYCLONE_AI as CY, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW, TORCH_AI as TO, WELDER_AI as WE,
 } from '../config/tuning';
 import { idleCommand, type Command } from './drive';
 import type { Duel } from './duel';
@@ -548,10 +548,21 @@ class BossCharge {
   }
 }
 
+/** Counts how long you have stayed out of a boss's reach. Then it comes to you. */
+class Impatience {
+  private t = 0;
+
+  kept(range: number, dt: number): boolean {
+    this.t = range > BOSS_CHASE.beyond ? this.t + dt : 0;
+    return this.t > BOSS_CHASE.after && range < BOSS_CHASE.reach;
+  }
+}
+
 /** Pulls you into its drum. Losing motors narrows the pull, and near the end it starts to charge. */
 export class HarvesterAI implements Controller {
   private state: 'stalk' | 'warn' | 'suck' | 'recover' | 'charge' | 'break' = 'stalk';
   private charge = new BossCharge();
+  private impatience = new Impatience();
   private crowded = 0;
   private t = 0;
   private charged = false;
@@ -584,11 +595,12 @@ export class HarvesterAI implements Controller {
           this.enter('break');
           break;
         }
-        const ready = duel.time > HV.openingGrace && this.t > HV.wait && range < HV.startRange && Math.abs(bearing) < 18 * DEG
+        const chase = this.impatience.kept(range, dt);
+        const ready = duel.time > HV.openingGrace && this.t > HV.wait && (chase || range < HV.startRange) && Math.abs(bearing) < 18 * DEG
           && duel.clear(self.pos, foe.pos) && duel.mayAttack(self);
         if (!ready) break;
         const rage = self.hp / self.rig.hp < HV.rage;
-        this.charged = motors === 0 || (rage && !this.charged);
+        this.charged = motors === 0 || chase || (rage && !this.charged);
         this.charge.begin();
         this.enter(this.charged ? 'charge' : 'warn');
         break;
@@ -708,6 +720,7 @@ export class WelderAI implements Controller {
 export class CycloneAI implements Controller {
   private state: 'stalk' | 'warn' | 'whirl' | 'dizzy' | 'charge' | 'break' = 'stalk';
   private charge = new BossCharge();
+  private impatience = new Impatience();
   private t = 0;
   private rest = 0;
   private crowded = 0;
@@ -747,8 +760,9 @@ export class CycloneAI implements Controller {
           break;
         }
         const aimed = Math.abs(bearing) < 18 * DEG && duel.clear(self.pos, foe.pos);
-        const next = !rotors || (enraged && !this.charged) ? 'charge' : 'warn';
-        if (duel.time < CY.openingGrace || this.t < CY.wait || range > CY.startRange || (next === 'charge' && !aimed) || !duel.mayAttack(self)) break;
+        const chase = this.impatience.kept(range, dt);
+        const next = !rotors || chase || (enraged && !this.charged) ? 'charge' : 'warn';
+        if (duel.time < CY.openingGrace || this.t < CY.wait || (!chase && range > CY.startRange) || (next === 'charge' && !aimed) || !duel.mayAttack(self)) break;
         this.charged = next === 'charge';
         this.charge.begin();
         this.enter(next);
@@ -767,7 +781,7 @@ export class CycloneAI implements Controller {
         break;
       case 'whirl':
         self.intent = 'whirl';
-        turnSlowly(self, bearing, cmd, CY.turnDeg, 1);
+        turnSlowly(self, bearing, cmd, CY.turnDeg, CY.creep);
         if (enraged && !this.lunged && this.t > CY.lungeAt && self.boostCooldown <= 0 && Math.abs(bearing) < 0.5) {
           this.lunged = true;
           cmd.boost = true;

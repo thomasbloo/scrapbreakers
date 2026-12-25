@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ARENAS, OIL, TRACK, inRect, sawAt } from '../src/config/arenas';
 import { ENEMY_LOADOUTS, type Fitting } from '../src/config/parts';
-import { CYCLONE_AI, FLAIL, FLAME, REPAIR, RIGS, SIM, type EnemyId, type PlayerRigId } from '../src/config/tuning';
+import { BOSS_CHASE, CANNON, CYCLONE_AI, FLAIL, FLAME, REPAIR, RIGS, SIM, type EnemyId, type PlayerRigId } from '../src/config/tuning';
 import { idleCommand } from '../src/sim/drive';
 import { Duel, type DuelOptions, type EnemySpec } from '../src/sim/duel';
 import { initPhysics } from '../src/sim/physics';
@@ -163,6 +163,31 @@ describe('new opponents', () => {
     expect(reach(0)[0]).toBe(CYCLONE_AI.radius);
     expect(reach(1)[0]).toBe(CYCLONE_AI.brokenRadius);
     expect(reach(0)[1]).toBeLessThan(1);
+  });
+
+  it.each(['harvester', 'cyclone'] as const)('the %s comes for anyone who keeps their distance', (id) => {
+    const duel = versus(id);
+    let first = '';
+    for (let i = 0; i < 60 * (BOSS_CHASE.after + 6) && !first; i++) {
+      // Always just out of reach.
+      const f = duel.foe.pos;
+      place(duel, 0, f.x > 0 ? f.x - 8 : f.x + 8, f.z, f.x > 0 ? EAST : WEST);
+      duel.step(idleCommand());
+      if (['telegraph', 'intake', 'spinwarn'].includes(duel.foe.intent)) first = duel.foe.intent;
+    }
+    expect(first).toBe('telegraph');
+  });
+
+  it('a boss stops most of a bullet with its nose, not with its back', () => {
+    const shot = (heading: number) => {
+      const duel = arena('gunner', [spec('cyclone')]);
+      place(duel, 0, -5, 0, EAST);
+      place(duel, 1, 1, 0, heading);
+      return hits(run(duel, 0.5, { aim: EAST, fire: true }), { weapon: 'cannon' })[0]!;
+    };
+    expect(shot(WEST)).toMatchObject({ blocked: true });
+    expect(shot(WEST).damage).toBeCloseTo(CANNON.damage * (1 - RIGS.cyclone.screen!));
+    expect(shot(EAST)).toMatchObject({ blocked: false, damage: CANNON.damage });
   });
 
   it('surviving rotors become one flail', () => {

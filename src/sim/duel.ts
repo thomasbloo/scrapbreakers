@@ -882,7 +882,9 @@ export class Duel {
     if (!live || r.dead || !r.intake?.on) return;
     for (const foe of this.hostiles(r)) {
       if (Math.abs(Duel.bearing(r, foe.pos)) > r.intake.half * DEG || foe.boosting || !this.clear(r.pos, foe.pos)) continue;
-      this.pullToward(foe, r.pos, { range: HARVESTER_AI.range, gap: r.rig.half.z + 0.6, speed: HARVESTER_AI.speed, accel: HARVESTER_AI.accel }, dt);
+      // Weight digs in: a heavy build can drive out of a pull that drags a light one along.
+      const speed = HARVESTER_AI.speed * clamp(Math.sqrt(10 / foe.rig.mass), 0.7, 1.05);
+      this.pullToward(foe, r.pos, { range: HARVESTER_AI.range, gap: r.rig.half.z + 0.6, speed, accel: HARVESTER_AI.accel }, dt);
     }
   }
 
@@ -1229,7 +1231,7 @@ export class Duel {
       amount *= PART_RULES.passThrough;
     }
     const everywhere = THROUGH_PLATE.has(weapon);
-    const plating = everywhere ? 0 : target.rig.armor?.[side] ?? 0;
+    const plating = everywhere ? 0 : weapon === 'cannon' && side === 'front' ? target.rig.screen ?? target.rig.armor?.front ?? 0 : target.rig.armor?.[side] ?? 0;
     amount *= 1 - plating;
     if (!everywhere && target.partAt(side)?.part === 'plate') amount *= 1 - PART_RULES.plateReduction;
 

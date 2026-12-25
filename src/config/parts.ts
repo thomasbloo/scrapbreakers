@@ -104,7 +104,7 @@ export const PARTS: Record<PartId, PartDef> = {
   motor: {
     id: 'motor', name: 'Intake motor', mounts: [], mass: 0, power: 0, action: null, price: 0,
     effect: 'Drives the Harvester. A surviving one makes a magnet.',
-    size: { half: 0.6, depth: 0.42 }, solid: true, loot: 'magnet', durability: 45,
+    size: { half: 0.6, depth: 0.42 }, solid: true, loot: 'magnet', durability: 70,
   },
   drum: {
     id: 'drum', name: 'Crushing drum', mounts: [], mass: 0, power: 0, action: null, price: 0,
@@ -113,14 +113,14 @@ export const PARTS: Record<PartId, PartDef> = {
   rotor: {
     id: 'rotor', name: 'Rotor', mounts: [], mass: 0, power: 0, action: null, price: 0,
     effect: 'Swings one of the Cyclone\'s chains. A surviving one makes a flail.',
-    size: { half: 0.55, depth: 0.42 }, solid: true, loot: 'flail', durability: 45,
+    size: { half: 0.55, depth: 0.42 }, solid: true, loot: 'flail', durability: 70,
   },
 };
 /** Everything a player can own. */
 export const PART_IDS = (Object.keys(PARTS) as PartId[]).filter((p) => PARTS[p].mounts.length > 0);
 
 export const PART_RULES = {
-  durability: 30,
+  durability: 75,
   /** Share of a component hit that still reaches the hull. */
   passThrough: 0.5,
   powerCapacity: 8,
@@ -249,8 +249,8 @@ export const INTRO: Record<EnemyId, string> = {
   drone: 'Light and quick. One solid hit sends it flying.',
   bruiser: 'Shoves you into walls. Dodge the shove, then hit back.',
   bulwark: 'Its nose is shielded. Bait the shove and get behind it.',
-  harvester: 'Pulls you into its drum. Break both side motors to stop it.',
-  cyclone: 'Spins after you with two flails. Lead it into something solid.',
+  harvester: 'Pulls you into its drum. Its nose stops bullets. Break both side motors.',
+  cyclone: 'Spins after you with two flails. Lead it into something solid. Its nose stops bullets.',
 };
 
 export const rigOf = (id: EnemyId): RigDef => RIGS[id];

@@ -3,29 +3,38 @@
 Build a combat robot from the wrecks of its opponents. Drive it yourself. Fight until it breaks.
 The full design is in [CLAUDE.md](CLAUDE.md).
 
-## Current milestone: M4, the full run
+## Current milestone: M5, sound, more machines and a harder run
+
+The brief ends at M4. The owner chose what M5 adds: a balance pass, sound with vibration and a drawn map, and more content.
+
+- **Harder.** Enemy parts take two and a half times as many hits, opponents are tougher, and two may attack at once from fight 10.
+- **Sound and vibration.** Every sound is made in code, so there are no files to load. Both have a switch in the options.
+- **A drawn map** of the six fights, the forks and the service stops.
+- **New parts:** flame jet, flail and repair arm. **New enemies:** Torch and Welder. **Second boss:** the Cyclone.
+- **New arenas:** the Refinery and the Sawmill.
 
 Six fights on a branching road to a boss, with a service stop after fights 2 and 4, then endless fights for score.
 It also has the two additions the owner asked for: arena hazards, and fights against several opponents.
 A run saves itself at every step and carries on after closing the page.
 
-M1 and M2 were approved after phone playtests. M3 was merged on the owner's word. Neither M3 nor M4 has a recorded phone playtest.
+M1 and M2 were approved after phone playtests. M3 was merged on the owner's word. The owner played M4 on a phone and found it too easy.
+M5 has not been played on a phone yet.
 
 ### How a run works
 
 | Fight | You meet | Then |
 | --- | --- | --- |
 | 1 | Rammer | |
-| 2 | Sidewinder or Marksman | Service stop |
-| 3 | Two drones, or the Mauler (elite) | |
+| 2 | Two of Sidewinder, Marksman and Torch | Service stop |
+| 3 | Two drones, or an elite: the Mauler, or a Rammer with a Welder | |
 | 4 | Bruiser in the spiked pit | Service stop |
-| 5 | A three-way, or the Bulwark (elite) | |
-| 6 | The Harvester (boss) | Bank the run or keep fighting |
+| 5 | A three-way, or an elite: the Bulwark, or a Bruiser with a Welder | |
+| 6 | The Harvester or the Cyclone (boss) | Bank the run or keep fighting |
 | 7+ | Mixed groups of up to three. Every fifth fight is a champion | Service stop every third win |
 
 - One hull for the whole run, with 15% back after a win. A defeat or a draw ends it, and gear and scrap are gone.
 - You start with 10 scrap. A win pays 20, an elite 35, the boss 50. You also take one surviving part, or 12 scrap.
-- Outlined parts have 30 durability. A hit on one takes the full amount and passes half to the hull.
+- Outlined parts have 75 durability, the bosses' side machinery 70. A hit on one takes the full amount and passes half to the hull.
 - Elites and bosses also give one of three modifiers, kept for the run. As long as you lack one that works with your build, one is offered.
 - The shop sells three parts and one modifier, repairs a quarter of the hull for 15, and restocks for 5, then 10, then 15.
 - Best run: most wins, then most elites, then the shortest fighting time.
@@ -40,16 +49,19 @@ M1 and M2 were approved after phone playtests. M3 was merged on the owner's word
 | Fuel depot | A hit barrel hisses, then explodes | Shoot one beside them |
 | Foundry | Presses slam down. A belt drags toward them | Shove or lure them under |
 | Furnace hall | Floor vents burn on a rhythm | Cross just after they go out |
+| Refinery | Oil gives no grip. Fire or a blast lights it, and it burns 3 seconds | Light it under them |
+| Sawmill | Two saws run back and forth along slots in the floor | Hold or shove them across a slot |
 | Spiked pit | Small ring, and its walls hurt far more | Knock them into the wall |
 
 Every hazard warns before it hurts, and hurts everyone alike.
 
 ### Several opponents
 
-- A team attacks one at a time. From fight 13, two may attack at once.
+- A team attacks one at a time. From fight 10, two may attack at once.
 - In a three-way they also fight each other.
+- A Welder never fights alone. It repairs its partner until you hit it or break its arm.
 - Each machine in a group has 65% of its usual health and one breakable part.
-- **Single fight** in the menu has every opponent, two groups, a three-way, the boss and all six arenas, without playing a run.
+- **Single fight** in the menu has every opponent, three groups, a three-way, both bosses and all eight arenas, without playing a run.
 
 ### Garage rules
 
@@ -72,6 +84,9 @@ Every hazard warns before it hurts, and hurts everyone alike.
 | Heavy plate | Anywhere but the roof | 3 | 0 | 35% less damage from that side |
 | Arc coil | Roof | 2 | 3 | Every fourth hit adds an electric arc |
 | Afterburner | Rear | 1 | 2 | Boost lasts 0.12 s longer |
+| Flame jet | Front, sides | 2 | 3 | Button, held. Burns whatever is close, through plates and shields, until it overheats |
+| Flail | Rear | 3 | 2 | Button. Hits everything around you for a second |
+| Repair arm | Roof, rear | 2 | 2 | After 4 s unhurt it mends the hull, up to 24 a fight |
 
 ### How to play
 
@@ -109,7 +124,7 @@ M2 decisions the brief left open, in `src/config/parts.ts`:
 
 | Choice | Value | Why |
 | --- | --- | --- |
-| Enemy HP in a run | Rammer 180, Sidewinder 170, Mauler 260 | Many fights share one hull |
+| Enemy HP in a run | Rammer 180, Sidewinder 155, Mauler 265 | Many fights share one hull |
 | Blade against parts | Cuts the side that faces you | The sweep used to clip corner parts, so sparing one was luck |
 | Basic repair | 25% of maximum HP | Same as the later shop repair |
 | Saw contact | Holds the two robots together until someone boosts | Otherwise they bounced apart after one bite |
@@ -134,15 +149,34 @@ M4 decisions the brief left open, in `src/config/run.ts`, `arenas.ts` and `mods.
 | Modifiers | The brief's five, one per build | Each needs its part, except the flywheel and the clamp |
 | Endless health | Climbs 6% a fight from fight 13 | Harder groups come first |
 
-### Kept for the final balance pass
+### The M5 balance pass
 
-Nothing here has been changed yet, as the owner asked.
+Changed after the owner's notes: parts break too easily, the Gladiator is too strong, M4 is too easy.
 
-- Owner, after M2: enemy parts break too easily, and the Gladiator is too strong.
-- Scripted Juggernaut drivers reach a boss kill in 14 to 21% of runs, against 36 to 71% for the Gladiator and 50 to 86% for
-  the Gunner. With stock gear alone they never beat the Harvester.
-- Marksman fights run long, about 77 seconds for scripted drivers. The brief aims for 30 to 60.
-- Every new number in M4 is a first guess, prices included.
+| Value | Before | Now | Why |
+| --- | ---: | ---: | --- |
+| Part durability | 30 | 75 | Owner: parts broke too easily |
+| Boss machinery | 45 | 70 | Same |
+| Blade damage | 26 | 25 | Tougher parts already cost the blade most, so this is small |
+| Juggernaut nose | no armour | 25% less damage | Its "reinforced hull" did nothing in a fight |
+| Juggernaut spikes on side or rear | 1¼ | 1.7 | It could not beat a boss |
+| Boss nose against bullets | nothing | stops 60% | The Gunner beat bosses by driving backwards |
+| Bosses kept beyond 5.5 m for 1.6 s | waited | charge, with the usual warning | Same |
+| Harvester's pull | same for all | weaker on heavy builds | Weight should be worth something there |
+| Two attackers at once | from fight 13 | from fight 10 | Too easy |
+
+No warning before an attack was shortened.
+
+Share of runs in which scripted drivers beat the boss, 14 to 18 runs each, so give or take 12 points:
+
+| Rig | M4 | M5 |
+| --- | --- | --- |
+| Gladiator | 36 to 71% | 11 to 22% |
+| Juggernaut | 14 to 21% | 22 to 39% |
+| Gunner | 50 to 86% | 6 to 56% |
+
+They fight worse than a person and never build with a plan, so treat these as a comparison, not a forecast.
+They hold about 50 scrap at a stop, which buys one good part. Prices are unchanged.
 
 ### Checks
 
@@ -153,23 +187,23 @@ production bundle in Chromium (needs Playwright). `npm run balance` and
 
 The smoke run takes `duel`, `garage`, `run` or `crowd` after an output folder to run one section.
 
-Not checked: anything in M3 or M4 on a real phone, real-device frame rate, Safari and Firefox.
+Not checked: anything in M5 on a real phone, how the sounds sound and the vibration feels, real-device frame rate, Safari and Firefox.
 
 ### Open questions for the playtest
 
-- With several opponents, can you tell who is about to attack?
-- Do hazards feel like tools, or only like punishment?
-- Is the boss readable, and did you go for its motors?
-- At the shop, was there something you wanted and could nearly afford?
-- After the boss, did you want to keep fighting?
+- Is a run now hard but fair? Which fight ended it, and could you say why?
+- Do enemy parts now last long enough that sparing or breaking one is a choice?
+- Are the sounds clear over the phone's speaker, and is the vibration welcome or annoying?
+- Is the Cyclone readable, and did you lead it into something solid?
+- Did the flame jet or the flail change how you drive?
+- Is the Gladiator now too weak?
 - Does the second weapon button sit well under the thumb, or do you hit boost by mistake?
 
 ### Known limits
 
 Saves live in one browser on one device. If the browser blocks saving, the menu says so and a run lasts until the page closes.
 Builds made in the free garage are not saved.
-The shop, road and boss reuse the garage view, so there is no drawn map of the route.
-Your own parts cannot be broken. There is no sound or vibration.
+Your own parts cannot be broken. There is no music. iPhones do not let a web page vibrate.
 
 ## Code map
 
@@ -181,4 +215,5 @@ Your own parts cannot be broken. There is no sound or vibration.
 | `src/input` | Touch ownership, keyboard and mouse, turned into one command |
 | `src/render` | Three.js scene, generated models, camera, effects |
 | `src/ui` | HUD, menus, salvage, shop, garage, results |
+| `src/audio` | Synthesised sounds, and which event plays which |
 | `src/app` | Fixed-step loop and settings |

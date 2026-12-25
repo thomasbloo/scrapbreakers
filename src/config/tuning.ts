@@ -27,6 +27,8 @@ export interface RigDef {
   spikeScale: { front: number; flank: number };
   /** Built-in plating: share of damage stopped, by side. */
   armor?: Partial<Record<'front' | 'left' | 'right' | 'rear', number>>;
+  /** Share of cannon damage a bullet screen on the nose stops. */
+  screen?: number;
   signature: string;
   hint: string;
 }
@@ -44,7 +46,7 @@ export const RIGS: Record<RigId, RigDef> = {
     id: 'juggernaut', name: 'Juggernaut', hp: 160, mass: 16, maxSpeed: 8, turnDeg: 205,
     half: { x: 1.0, z: 1.25 },
     boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
-    brake: true, spikes: true, spikeScale: { front: 0.25, flank: 1.25 },
+    brake: true, spikes: true, spikeScale: { front: 0.25, flank: 1.7 }, armor: { front: 0.25 },
     signature: 'Front spikes',
     hint: 'Ram its side or rear with BOOST. Nose to nose hurts you more. BRAKE turns fast.',
   },
@@ -86,7 +88,7 @@ export const RIGS: Record<RigId, RigDef> = {
     signature: 'Side cannon', hint: '',
   },
   torch: {
-    id: 'torch', name: 'Torch', hp: 160, mass: 10, maxSpeed: 7.5, turnDeg: 210,
+    id: 'torch', name: 'Torch', hp: 145, mass: 10, maxSpeed: 7.5, turnDeg: 210,
     half: { x: 0.9, z: 1.2 },
     boost: { mult: 1.6, duration: 0.3, cooldown: 3, steer: 1, grip: 20 },
     brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
@@ -125,6 +127,7 @@ export const RIGS: Record<RigId, RigDef> = {
     half: { x: 1.3, z: 1.5 },
     boost: { mult: 2.5, duration: 0.7, cooldown: 1.4, steer: 0, grip: 9 },
     brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    screen: 0.6,
     signature: 'Crushing drum', hint: '',
   },
   cyclone: {
@@ -132,6 +135,7 @@ export const RIGS: Record<RigId, RigDef> = {
     half: { x: 1.2, z: 1.3 },
     boost: { mult: 2, duration: 0.6, cooldown: 1.4, steer: 0, grip: 9 },
     brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    screen: 0.6,
     signature: 'Whirling flails', hint: '',
   },
 };
@@ -159,7 +163,7 @@ export const DRIVE = {
 };
 
 export const BLADE = {
-  windup: 0.1, sweep: 0.22, arcDeg: 160, reach: 3.2, damage: 26, cooldown: 1.25,
+  windup: 0.1, sweep: 0.22, arcDeg: 160, reach: 3.2, damage: 25, cooldown: 1.25,
   push: 6, stagger: 0.28,
 };
 
@@ -253,11 +257,14 @@ export const BRUISER_AI = {
   patience: 0.6, breakTime: 0.8,
 };
 
+/** Keep this far from a boss for `after` seconds and it charges, whatever its health. */
+export const BOSS_CHASE = { beyond: 5.5, after: 1.6, reach: 12 };
+
 export const HARVESTER_AI = {
-  openingGrace: 1.6, warn: 1, pull: 1.5, recover: 2, wait: 1, startRange: 7.5,
+  openingGrace: 1.6, warn: 1, pull: 1.5, recover: 2.4, wait: 1, startRange: 7.5,
   range: 9, halfDeg: 34, narrowDeg: 16,
   /** Below this share of its health it mixes in charges. */
-  rage: 0.5, chargeWarn: 0.85, chargeLock: 0.35, stall: 1.9,
+  rage: 0.5, chargeWarn: 0.85, chargeLock: 0.35, stall: 2.1,
   /** Strong enough to beat plain driving, not a boost. */
   speed: 6.5, accel: 24,
   /** Circled this long, it drives clear for `breakTime`. */
@@ -272,9 +279,9 @@ export const WELDER_AI = { behind: 3.8, fear: 4.6 };
 
 /** Spins across the floor after you, then has to stand still. A wall stops it early and for longer. */
 export const CYCLONE_AI = {
-  openingGrace: 1.6, wait: 0.9, startRange: 8, warn: 0.95, whirl: 2.9, turnDeg: 105,
-  radius: 3.2, brokenRadius: 2.5, damage: 8,
-  dizzy: 1.6, crashed: 2.8, lungeAt: 1.3,
+  openingGrace: 1.6, wait: 0.9, startRange: 8, warn: 0.95, whirl: 2.7, creep: 0.85, turnDeg: 100,
+  radius: 3.1, brokenRadius: 2.4, damage: 6,
+  dizzy: 2, crashed: 3, lungeAt: 1.3,
 };
 
 /** The Harvester's nose. Bites like a slow, heavy saw while it runs. */
