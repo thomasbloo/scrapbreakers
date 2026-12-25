@@ -72,7 +72,7 @@
   <section id="stop" class="screen bay" hidden>
     <header><h2 id="stop-title"></h2><p id="stop-sub"></p></header>
     <div id="stop-list" class="offers" role="radiogroup" aria-labelledby="stop-title"></div>
-    <aside><dl id="stop-stats" class="stats"></dl><div class="act"><p id="stop-note" class="hintline"></p><div id="stop-mounts" class="mounts" role="group" aria-label="Mount"></div><div id="stop-acts" class="acts"></div></div></aside>
+    <aside><div id="stop-map"></div><dl id="stop-stats" class="stats"></dl><div class="act"><p id="stop-note" class="hintline"></p><div id="stop-mounts" class="mounts" role="group" aria-label="Mount"></div><div id="stop-acts" class="acts"></div></div></aside>
     <footer>
       <p id="stop-hull"></p>
       <button id="stop-undo" class="alt">Undo</button>
@@ -83,7 +83,7 @@
 
   <section id="crown" class="screen sheet" hidden>
     <div class="card won">
-      <h2>Harvester down</h2>
+      <h2 id="crown-title"></h2>
       <p id="crown-line"></p>
       <dl id="crown-figures" class="figures"></dl>
       <div class="row"><button id="keep-fighting" class="go">Keep fighting</button><button id="bank" class="alt">Bank this run</button></div>
@@ -129,7 +129,7 @@
   </section>
 
   <section id="paused" class="screen sheet" hidden>
-    <div class="card narrow">
+    <div class="card options">
       <h2>Paused</h2>
       <p id="pause-why"></p>
       <div class="slot"></div>
@@ -138,10 +138,12 @@
   </section>
 
   <section id="settings" class="screen sheet" hidden>
-    <div class="card narrow">
+    <div class="card options">
       <h2>Settings</h2>
       <div class="slot">
         <div id="options">
+          <label><input type="checkbox" id="opt-sound"><span>Sound<small>Warnings, hits and engines</small></span></label>
+          <label><input type="checkbox" id="opt-shake"><span>Vibration<small>Feel the hits you take</small></span></label>
           <label><input type="checkbox" id="opt-low"><span>Low graphics<small>Turn on if the picture stutters</small></span></label>
           <label><input type="checkbox" id="opt-motion"><span>Reduced motion<small>No camera shake, softer flashes</small></span></label>
           <label><input type="checkbox" id="opt-diag"><span>Diagnostics<small>FPS, touches, speed, last hit</small></span></label>

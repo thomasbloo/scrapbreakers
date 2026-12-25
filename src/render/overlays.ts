@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BLADE, CANNON, HARVESTER_AI, SHOVE } from '../config/tuning';
+import { BLADE, CANNON, FLAME, HARVESTER_AI, SHOVE } from '../config/tuning';
 import { DEG } from '../sim/math';
 
 const RAW = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }';
@@ -112,6 +112,12 @@ export const buildHurtFan = () => buildFan(1.75, 2.35, 32, new THREE.Vector3(1, 
 
 /** Danger zone on the Sidewinder's saw side. */
 export const buildSawFan = () => buildFan(1.0, 2.7, 62, new THREE.Vector3(1, 0.18, 0.08));
+
+/** Where fire reaches, measured from the nozzle. */
+export const buildFlameFan = () => buildFan(0.1, FLAME.range + 0.3, FLAME.halfDeg + 6, new THREE.Vector3(1, 0.42, 0.06));
+
+/** Everything a whirling chain can hit. Drawn at one metre and scaled to size. */
+export const buildWhirlRing = () => buildFan(0.35, 1, 180, new THREE.Vector3(1, 0.62, 0.08));
 
 /** Where a shove will land. */
 export const buildShoveFan = () => buildFan(1.0, SHOVE.reach + 0.3, SHOVE.halfArcDeg + 4, new THREE.Vector3(1, 0.2, 0.08));

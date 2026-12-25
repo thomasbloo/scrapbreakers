@@ -1,7 +1,7 @@
 import type { ArenaId } from '../config/arenas';
 import { ENEMY_LOADOUTS, PARTS, type Fitting } from '../config/parts';
 import { HAZARD_ARENAS, RUN, THREAT, type Tier } from '../config/run';
-import { RIGS, type EnemyId } from '../config/tuning';
+import { BOSSES, RIGS, type EnemyId } from '../config/tuning';
 import type { EnemySpec } from '../sim/duel';
 import { makeRng } from '../sim/math';
 
@@ -30,10 +30,13 @@ function meet(rng: Rng, ids: EnemyId[], tier: Tier, arena: ArenaId, freeForAll =
       const twin = ids.slice(0, i).filter((x) => x === id).length;
       const kit = id === 'drone' ? options[twin % options.length]! : pick(rng, options);
       // In a group each machine shows one target, so the floor stays readable.
-      return { id, parts: alone || id === 'harvester' ? kit : kit.slice(0, 1) };
+      return { id, parts: alone || BOSSES.includes(id) ? kit : kit.slice(0, 1) };
     }),
   };
 }
+
+/** Everyone meets one boss first. Champions later on may be either. */
+const bossOf = (seed: number, fight: number): EnemyId => pick(stream(seed, fight, 3), BOSSES);
 
 /** The choices on the road to a given fight. The same seed always deals the same ones. */
 export function encountersFor(seed: number, fight: number): Encounter[] {
@@ -42,31 +45,38 @@ export function encountersFor(seed: number, fight: number): Encounter[] {
   const [a, b] = arenas as [ArenaId, ArenaId];
   switch (fight) {
     case 1: return [meet(rng, ['rammer'], 'standard', 'yard')];
-    case 2: return [meet(rng, ['sidewinder'], 'standard', a), meet(rng, ['marksman'], 'standard', b === 'containers' || a === 'containers' ? 'yard' : 'containers')];
-    case 3: return [meet(rng, ['drone', 'drone'], 'standard', a), meet(rng, ['mauler'], 'elite', b)];
+    case 2: {
+      const met = (['sidewinder', 'marksman', 'torch'] as EnemyId[]).map((id) => ({ id, k: rng() })).sort((x, y) => x.k - y.k).slice(0, 2).map((x) => x.id);
+      // Someone to hide from needs something to hide behind.
+      const free = [a, b].filter((x) => x !== 'containers');
+      return met.map((id) => meet(rng, [id], 'standard', id === 'marksman' ? 'containers' : free.shift()!));
+    }
+    case 3: return [meet(rng, ['drone', 'drone'], 'standard', a), rng() < 0.5 ? meet(rng, ['mauler'], 'elite', b) : meet(rng, ['rammer', 'welder'], 'elite', b)];
     case 4: return [meet(rng, ['bruiser'], 'standard', 'pit')];
     case 5: return [
-      meet(rng, pick(rng, [['rammer', 'sidewinder'], ['rammer', 'marksman'], ['sidewinder', 'bruiser']] as EnemyId[][]), 'standard', a, true),
-      meet(rng, ['bulwark'], 'elite', b),
+      meet(rng, pick(rng, [['rammer', 'sidewinder'], ['rammer', 'marksman'], ['sidewinder', 'bruiser'], ['torch', 'rammer'], ['torch', 'sidewinder']] as EnemyId[][]), 'standard', a, true),
+      rng() < 0.6 ? meet(rng, ['bulwark'], 'elite', b) : meet(rng, ['bruiser', 'welder'], 'elite', b),
     ];
-    case RUN.boss: return [meet(rng, ['harvester'], 'boss', 'containers')];
-    default: return endless(rng, fight, [a, b]);
+    case RUN.boss: return [meet(rng, [bossOf(seed, fight)], 'boss', 'containers')];
+    default: return endless(rng, seed, fight, [a, b]);
   }
 }
 
-function endless(rng: Rng, fight: number, [a, b]: [ArenaId, ArenaId]): Encounter[] {
+function endless(rng: Rng, seed: number, fight: number, [a, b]: [ArenaId, ArenaId]): Encounter[] {
   const past = fight - RUN.boss;
   if (fight % RUN.championEvery === 0) {
     const guard: EnemyId[] = past < 6 ? ['drone'] : past < 12 ? [pick(rng, ['marksman', 'sidewinder'])] : ['marksman', 'drone'];
-    return [meet(rng, ['harvester', ...guard], 'boss', pick(rng, ['containers', 'depot']))];
+    return [meet(rng, [bossOf(seed, fight), ...guard], 'boss', pick(rng, ['containers', 'depot']))];
   }
   const budget = Math.min(9, 4 + Math.floor(past / 2));
-  const team = (): EnemyId[] => {
+  const team = (rivals = false): EnemyId[] => {
     const out: EnemyId[] = [];
     let left = budget;
     while (out.length < RUN.maxFoes && left > 0) {
       // One of each heavy at most, and never more than two of a kind.
-      const pool = (Object.keys(THREAT) as EnemyId[]).filter((id) => id !== 'harvester' && THREAT[id] <= left
+      const pool = (Object.keys(THREAT) as EnemyId[]).filter((id) => !BOSSES.includes(id) && THREAT[id] <= left
+        // A Welder needs someone to look after.
+        && (id !== 'welder' || (!rivals && out.length > 0 && !out.includes('welder')))
         && out.filter((x) => x === id).length < (THREAT[id] > 2 ? 1 : 2));
       if (!pool.length) break;
       const id = pick(rng, pool);
@@ -76,7 +86,7 @@ function endless(rng: Rng, fight: number, [a, b]: [ArenaId, ArenaId]): Encounter
     return out;
   };
   const gang = team();
-  const rivals = team();
+  const rivals = team(true);
   while (rivals.length < 2) rivals.push('drone');
   const worth = (ids: EnemyId[]) => ids.reduce((s, id) => s + THREAT[id], 0);
   const tier = (ids: EnemyId[]): Tier => (worth(ids) >= 7 || ids.some((id) => THREAT[id] >= 4) ? 'elite' : 'standard');
@@ -90,7 +100,7 @@ export function specsFor(e: Encounter, fight: number): EnemySpec[] {
   const group = e.foes.length > 1;
   return e.foes.map((f) => ({
     id: f.id, parts: f.parts,
-    hp: Math.round(RUN.hp[f.id] * climb * (group && f.id !== 'drone' && f.id !== 'harvester' ? RUN.groupHp : 1)),
+    hp: Math.round(RUN.hp[f.id] * climb * (group && f.id !== 'drone' && !BOSSES.includes(f.id) ? RUN.groupHp : 1)),
   }));
 }
 

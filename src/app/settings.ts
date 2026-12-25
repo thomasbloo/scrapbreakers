@@ -1,10 +1,10 @@
-export interface Settings { low: boolean; calm: boolean; diagnostics: boolean }
+export interface Settings { low: boolean; calm: boolean; diagnostics: boolean; sound: boolean; shake: boolean }
 
 const KEY = 'scrapbreakers.settings';
 
 export function loadSettings(): Settings {
   const base: Settings = {
-    low: false, diagnostics: false, calm: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    low: false, diagnostics: false, sound: true, shake: true, calm: matchMedia('(prefers-reduced-motion: reduce)').matches,
   };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Record<keyof Settings, unknown>>;

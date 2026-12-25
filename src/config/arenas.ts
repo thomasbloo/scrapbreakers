@@ -1,11 +1,14 @@
 // Arena layouts and hazards. Units as in tuning.ts. Every layout is mirrored, so neither start is better.
 
-export type ArenaId = 'yard' | 'containers' | 'depot' | 'foundry' | 'furnace' | 'pit';
+export type ArenaId = 'yard' | 'containers' | 'depot' | 'foundry' | 'furnace' | 'refinery' | 'sawmill' | 'pit';
 
 export interface Rect { x: number; z: number; hx: number; hz: number }
 /** A patch of floor that warns, then hurts, on a fixed clock. */
 export interface ZoneDef extends Rect { kind: 'press' | 'vent'; offset: number }
 export interface BeltDef extends Rect { vx: number; vz: number }
+
+/** A blade that runs back and forth between two ends of a slot in the floor. */
+export interface TrackDef { x: number; z0: number; z1: number; offset: number }
 
 export interface ArenaDef {
   id: ArenaId;
@@ -19,9 +22,12 @@ export interface ArenaDef {
   barrels: { x: number; z: number }[];
   zones: ZoneDef[];
   belts: BeltDef[];
+  /** Oil: no grip, and it burns. */
+  slicks: Rect[];
+  tracks: TrackDef[];
 }
 
-const plain = { scale: 1, spikedWalls: false, blocks: [], barrels: [], zones: [], belts: [] };
+const plain = { scale: 1, spikedWalls: false, blocks: [], barrels: [], zones: [], belts: [], slicks: [], tracks: [] };
 
 export const ARENAS: Record<ArenaId, ArenaDef> = {
   yard: { ...plain, id: 'yard', name: 'Scrapyard', hazard: 'Open floor, no hazards' },
@@ -52,6 +58,15 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
       { kind: 'vent', x: 0, z: 7.4, hx: 3.6, hz: 0.65, offset: 2.4 }, { kind: 'vent', x: 0, z: -7.4, hx: 3.6, hz: 0.65, offset: 2.4 },
     ],
   },
+  refinery: {
+    ...plain, id: 'refinery', name: 'Refinery', hazard: 'Slippery oil, burns once lit',
+    slicks: [{ x: 0, z: 0, hx: 2.4, hz: 2 }, { x: -5, z: 6.6, hx: 2.6, hz: 1.7 }, { x: 5, z: 6.6, hx: 2.6, hz: 1.7 }, { x: -5, z: -6.6, hx: 2.6, hz: 1.7 }, { x: 5, z: -6.6, hx: 2.6, hz: 1.7 }],
+    barrels: [{ x: 0, z: 4.6 }, { x: 0, z: -4.6 }, { x: -9.5, z: 7.2 }, { x: 9.5, z: 7.2 }, { x: -9.5, z: -7.2 }, { x: 9.5, z: -7.2 }],
+  },
+  sawmill: {
+    ...plain, id: 'sawmill', name: 'Sawmill', hazard: 'Saws run along floor slots',
+    tracks: [{ x: -3.4, z0: -7.6, z1: 7.6, offset: 0 }, { x: 3.4, z0: -7.6, z1: 7.6, offset: 0.5 }],
+  },
   pit: { ...plain, id: 'pit', name: 'Spiked pit', hazard: 'Small ring. Its spiked walls hurt far more', scale: 0.7, spikedWalls: true },
 };
 
@@ -62,6 +77,10 @@ export const PRESS = { period: 5, warn: 1.1, down: 0.45, damage: 24, stagger: 0.
 export const VENT = { period: 4.8, warn: 0.9, down: 1.3, damage: 4, interval: 0.25 };
 /** Hit hard enough, a barrel hisses for `fuse` seconds before it goes. */
 export const BARREL = { radius: 0.45, lightSpeed: 3, fuse: 0.55, blast: 3.1, damage: 20, push: 9, stagger: 0.35 };
+/** Oil: `accel`, `brake` and `slide` scale the usual grip. Lit, it waits `catch` seconds, burns, then seeps back. */
+export const OIL = { accel: 0.45, brake: 0.25, slide: 0.16, catch: 0.6, burn: 3.2, rest: 5, damage: 4, interval: 0.25 };
+/** `period` is there and back. */
+export const TRACK = { period: 6.4, radius: 0.72, damage: 10, push: 7, stagger: 0.22, cooldown: 0.55 };
 /** Spiked walls start hurting sooner and hurt more. */
 export const SPIKED_WALL = { minSpeed: 4.5, perSpeed: 2.6, max: 26 };
 
@@ -79,3 +98,14 @@ export function zoneState(z: ZoneDef, time: number): { phase: ZonePhase; t: numb
 
 export const inRect = (r: Rect, x: number, z: number, margin = 0): boolean =>
   Math.abs(x - r.x) <= r.hx + margin && Math.abs(z - r.z) <= r.hz + margin;
+
+/** Centre of a floor saw at a given moment. It eases round at both ends. */
+export function sawAt(t: TrackDef, time: number): { x: number; z: number; vz: number } {
+  const a = (time / TRACK.period + t.offset) * Math.PI * 2;
+  const half = (t.z1 - t.z0) / 2;
+  return { x: t.x, z: (t.z0 + t.z1) / 2 - Math.cos(a) * half, vz: Math.sin(a) * half * (Math.PI * 2) / TRACK.period };
+}
+
+/** Distance from a point to a rectangle, zero inside it. */
+export const rectGap = (r: Rect, x: number, z: number): number =>
+  Math.hypot(Math.max(0, Math.abs(x - r.x) - r.hx), Math.max(0, Math.abs(z - r.z) - r.hz));

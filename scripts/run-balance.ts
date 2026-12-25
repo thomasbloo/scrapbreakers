@@ -1,7 +1,6 @@
 // Headless runs with scripted drivers. Guides tuning only.
 //   run-balance.ts <rig> [runs]            whole runs, up to fight 12
-//   run-balance.ts <rig> each [fights]     every encounter on its own, at full health with stock gear
-import { ARENAS } from '../src/config/arenas';
+//   run-balance.ts <rig> each [fights] [n,n]     every encounter on its own, at full health with stock gear
 import { RUN } from '../src/config/run';
 import { BLADE, CANNON, SIM, type PlayerRigId } from '../src/config/tuning';
 import { encounterName, specsFor, type Encounter } from '../src/run/encounters';
@@ -56,6 +55,15 @@ function makeDriver(skill: Skill, rng: () => number) {
       if (skill.dodge && cutting) goal = gun ? { x: p.pos.x + dx, z: p.pos.z + dz } : { x: foe.pos.x + f.z * 2.4 - f.x, z: foe.pos.z - f.x * 2.4 - f.z };
       else if (gun && r < 7) goal = { x: p.pos.x + dx, z: p.pos.z + dz };
     }
+    // Fire and chains: back off until it is over, sideways out of a flame.
+    if (skill.dodge && ['spinwarn', 'whirl'].includes(foe.intent) && r < 6.5) {
+      goal = { x: p.pos.x + dx + f.z * 0.6 * r, z: p.pos.z + dz - f.x * 0.6 * r };
+      urgent = r < 3.8;
+    } else if (skill.dodge && ['ignite', 'burn'].includes(foe.intent) && r < 6 && dx * f.x + dz * f.z > 0) {
+      const s = lateral >= 0 ? 1 : -1;
+      goal = { x: p.pos.x + f.z * s * 4 + dx * 0.5, z: p.pos.z - f.x * s * 4 + dz * 0.5 };
+      urgent = r < 4;
+    }
     // Shoves, aim lines and the intake: step across, or run from the pull.
     const f0 = foe.intent;
     if (skill.dodge && (f0 === 'windup' || f0 === 'aimlock' || f0 === 'fire' || f0 === 'intake' || f0 === 'suck')) {
@@ -63,7 +71,7 @@ function makeDriver(skill: Skill, rng: () => number) {
       goal = { x: p.pos.x + f.z * s * 4 + dx * 0.4, z: p.pos.z - f.x * s * 4 + dz * 0.4 };
       urgent = f0 === 'suck' && r < 5;
     }
-    const nose = d.foe.rig.id === 'harvester' || d.foe.rig.id === 'bulwark';
+    const nose = ['harvester', 'bulwark', 'torch'].includes(d.foe.rig.id);
     const melee = p.actions[0]?.kind !== 'gun';
     if (skill.flank && nose && melee && !lane) {
       // Work round to a side, just outside its hull, then turn in on it.
@@ -95,7 +103,7 @@ function makeDriver(skill: Skill, rng: () => number) {
       cmd.aim = headingOf(-dx, -dz) + wander * 0.35;
       cmd.fire = true;
     }
-    if (p.actions[0]?.kind === 'handbrake') cmd.hold = !lane && bearing > 1.2;
+    if (p.actions[0]?.kind === 'handbrake') cmd.hold = !lane && bearing > 1.2 && !(skill.dodge && ['spinwarn', 'whirl', 'intake', 'suck', 'ignite', 'burn', 'windup', 'spinup', 'press'].includes(foe.intent));
     if (skill.keep) {
       // Wanted: the Sidewinder's saw, or the back half of a Rammer.
       const [ux, uz] = [dx * f.z - dz * f.x, dx * f.x + dz * f.z];
@@ -132,21 +140,30 @@ function fight(e: Encounter, n: number, seed: number, skill: Skill, extra: Parti
 
 if (each) {
   const { encountersFor } = await import('../src/run/encounters');
-  for (let n = 1; n <= RUN.boss; n++) {
-    for (const [i] of encountersFor(1, n).entries()) {
+  const only = process.argv[5] ? process.argv[5].split(',').map(Number) : [1, 2, 3, 4, 5, 6];
+  for (const n of only) {
+    // Line-ups differ by seed, so results are gathered per line-up.
+    const met = new Map<string, Encounter[]>();
+    for (let s = 1; s < 400; s++) {
+      for (const e of encountersFor(s, n)) {
+        const key = `${e.freeForAll ? '3-way' : encounterName(e)}`;
+        const list = met.get(key) ?? [];
+        if (list.length < N) met.set(key, [...list, e]);
+      }
+    }
+    for (const [key, list] of met) {
       for (const who of ['learner', 'practised', 'flanker']) {
         const secs: number[] = [];
         let wins = 0;
         const hurt: Record<string, number> = {};
-        for (let s = 1; s <= N; s++) {
-          const r = fight(encountersFor(s, n)[i]!, n, s * 31, DRIVERS[who]!);
+        list.forEach((e, i) => {
+          const r = fight(e, n, i * 31 + 31, DRIVERS[who]!);
           secs.push(r.time);
           if (r.winner === 0) wins++;
-          for (const [w, t] of Object.entries(r.taken[0])) hurt[w] = (hurt[w] ?? 0) + t.damage / N;
-        }
-        const e = encountersFor(1, n)[i]!;
-        const by = Object.entries(hurt).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([w, x]) => `${w} ${x.toFixed(0)}`).join(', ');
-        console.log(rig.padEnd(11), String(n), `${e.freeForAll ? '3-way ' : ''}${encounterName(e)}`.padEnd(30), ARENAS[e.arena].name.padEnd(15), who.padEnd(10), `${Math.round((wins / N) * 100)}%`.padStart(5), `${med(secs)} s`.padStart(6), ' hurt by', by);
+          for (const [w, t] of Object.entries(r.taken[0])) hurt[w] = (hurt[w] ?? 0) + t.damage / list.length;
+        });
+        const by = Object.entries(hurt).sort((x, y) => y[1] - x[1]).slice(0, 4).map(([w, x]) => `${w} ${x.toFixed(0)}`).join(', ');
+        console.log(rig.padEnd(11), String(n), key.padEnd(24), who.padEnd(10), `${Math.round((wins / list.length) * 100)}%`.padStart(5), `${med(secs)} s`.padStart(6), ' hurt by', by);
       }
     }
   }

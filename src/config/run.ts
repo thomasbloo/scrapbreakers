@@ -27,20 +27,20 @@ export const RUN = {
   maxFoes: 3,
   /** Opponents come softer than in a single duel: many fights share one hull. */
   hp: {
-    rammer: 180, sidewinder: 170, mauler: 260, marksman: 120, drone: 65, bruiser: 190, bulwark: 230, harvester: 260,
+    rammer: 180, sidewinder: 155, mauler: 265, marksman: 120, torch: 130, welder: 115, drone: 70, bruiser: 190, bulwark: 220, harvester: 270, cyclone: 260,
   } as Record<EnemyId, number>,
   /** Each machine in a group is this much of its usual self. Drones are always in groups. */
   groupHp: 0.65,
   /** Endless: health only starts to climb after this fight, by this share per fight. */
   hpFrom: 12, hpStep: 0.06,
   /** From this fight on, two of a team may attack at once. */
-  pairsFrom: 13,
+  pairsFrom: 10,
 };
 
 /** What each machine is worth when endless fights are put together. */
 export const THREAT: Record<EnemyId, number> = {
-  drone: 1, rammer: 2, sidewinder: 2, marksman: 2, bruiser: 3, mauler: 3, bulwark: 4, harvester: 6,
+  drone: 1, rammer: 2, sidewinder: 2, marksman: 2, torch: 2, welder: 2, bruiser: 3, mauler: 3, bulwark: 4, harvester: 6, cyclone: 6,
 };
 
 /** Arenas with something in them, for any fight that does not call for its own. */
-export const HAZARD_ARENAS: ArenaId[] = ['containers', 'depot', 'foundry', 'furnace'];
+export const HAZARD_ARENAS: ArenaId[] = ['containers', 'depot', 'foundry', 'furnace', 'refinery', 'sawmill'];

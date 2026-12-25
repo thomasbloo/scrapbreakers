@@ -109,6 +109,13 @@ async function duelChecks() {
     return r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5;
   }).length);
   check('menu fits 640 x 360', overflow === 0, overflow);
+  check('sound starts after the first taps', (await state()).sound === 'running', (await state()).sound);
+  await page.tap('#open-settings');
+  await shot('settings');
+  const settings = '#settings .card, #settings button, #settings label';
+  check('settings fit 640 x 360', await inside(settings) === 0 && await clashes('#settings button, #settings label, #settings h2, #build') === 0);
+  await page.evaluate(() => { window.buzzed = []; navigator.vibrate = (x) => window.buzzed.push(x); });
+  await page.tap('#close-settings');
 
   // Handbrake rig: independent thumbs.
   await page.tap('[data-rig=juggernaut]');
@@ -183,6 +190,7 @@ async function duelChecks() {
 
   // Lose on purpose, then restart ten times.
   const over = await until((s) => s.mode === 'result', 100000);
+  check('taking hits shakes the phone', await page.evaluate(() => window.buzzed.some((x) => Array.isArray(x) && x.length)));
   check('fight reaches a result', over !== null, over ? `${over.time.toFixed(1)} s` : '');
   await page.waitForTimeout(300);
   await shot('result');
@@ -260,6 +268,7 @@ async function runChecks() {
   await page.waitForTimeout(400);
   await shot('route');
   check('the fork shows two fights and fits', await page.locator('#stop .offer').count() === 2 && await stopFits());
+  check('the map draws the road and fits', await page.locator('#stop-map .walked').count() === 1 && await inside('#stop-map') === 0 && await clashes('#stop-map, #stop-note, #stop .offer, #stop-title, #stop-sub, #stop footer > *') === 0);
   await page.tap('#stop [data-id="1"]');
   const second = (await run()).encounter;
   await page.tap('#stop-garage');
@@ -391,7 +400,10 @@ async function crowdChecks() {
   s = await visit('harvester', 'yard');
   check('the Harvester shows its two motors, not its drum', await page.locator('.foe-parts div').count() === 2);
   await leave();
-  for (const [foe, arena] of [['marksman', 'depot'], ['bruiser', 'pit'], ['bulwark', 'containers']]) {
+  s = await visit('welded', 'sawmill');
+  check('a Welder comes with a partner', s.robots.length === 3 && await inside('.foe-row, .intent') === 0);
+  await leave();
+  for (const [foe, arena] of [['marksman', 'depot'], ['bruiser', 'pit'], ['bulwark', 'containers'], ['torch', 'refinery'], ['cyclone', 'sawmill']]) {
     s = await visit(foe, arena, 700);
     check(`${foe} fights in the ${arena}`, s.enemy === foe && s.arena === arena);
     await leave();
@@ -416,7 +428,7 @@ async function garageChecks() {
       bad += await page.evaluate(() => [...document.querySelectorAll('.socket, #garage .choice')].filter((e) => e.scrollWidth > e.clientWidth).length);
     }
   }
-  check('all ten parts can be browsed', seen.size === 10, seen.size);
+  check('all thirteen parts can be browsed', seen.size === 13, seen.size);
   check('every garage view fits 640 x 360 without overlap', bad === 0, bad);
   const fit = async (slot, name) => {
     await page.tap(`[data-slot=${slot}]`);

@@ -56,7 +56,7 @@ const scoreLine = (s: Pick<Score, 'wins' | 'elites' | 'time'>): string => `${plu
 /** Menu state that depends on what is saved. */
 export function fillMenu(saved: RunState | null, record: Best, lasting: boolean): void {
   $('tagline').textContent = !lasting ? 'This browser blocks saving. Keep the page open.' : record.best ? `Best: ${scoreLine(record.best)}. Parts found: ${record.discovered.length}/${PART_IDS.length}`
-    : 'Six fights to the Harvester, on one hull.';
+    : 'Six fights to the boss, on one hull.';
   $('fight').innerHTML = saved ? `Continue run<small>${RIGS[saved.rig].name}, fight ${saved.fight}</small>` : 'Start run';
   $('new-run').hidden = !saved;
   $('new-run').textContent = 'New run';
@@ -64,6 +64,7 @@ export function fillMenu(saved: RunState | null, record: Best, lasting: boolean)
 
 /** The boss is down. Stop here, or see how far it goes. */
 export function fillCrown(s: RunState, best: boolean): void {
+  $('crown-title').textContent = `${RIGS[s.options[s.picked]!.foes[0]!.id].name} down`;
   $('crown-line').textContent = `${best ? 'Your best run yet. ' : ''}Stop now with this result, or fight on for a higher score with everything you have built.`;
   $('crown-figures').innerHTML = figure('Fights won', String(s.wins)) + figure('Elites', String(s.elites)) + figure('Fighting time', clock(s.time));
 }

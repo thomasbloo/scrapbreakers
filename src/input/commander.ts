@@ -29,7 +29,7 @@ export interface DesktopState {
 
 function readAction(kind: PrimaryKind, touch: ButtonSample, desk: { edge: boolean; down: boolean }, deskAim: number | null, turret: number): ActionInput {
   if (kind !== 'gun') {
-    const brake = kind === 'handbrake';
+    const brake = kind === 'handbrake' || kind === 'flame';
     return { attack: !brake && kind !== 'none' && (touch.edge || desk.edge), hold: brake && (touch.held || desk.down), aim: null, fire: false };
   }
   if (touch.gunAim) {

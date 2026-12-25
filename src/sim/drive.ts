@@ -1,3 +1,4 @@
+import { OIL } from '../config/arenas';
 import { DRIVE, type RigDef } from '../config/tuning';
 import { DEG, clamp, forward, headingOf, moveToward, wrapAngle, type Vec2 } from './math';
 
@@ -41,6 +42,8 @@ export interface DriveState {
   boosting: boolean;
   /** Into-the-wall normal while touching one, otherwise null. */
   wall: Vec2 | null;
+  /** On oil. */
+  slip?: boolean;
 }
 
 /** Arcade vehicle model. Returns the velocities to hand to the physics step. */
@@ -69,10 +72,10 @@ export function stepDrive(s: DriveState, cmd: Command, rig: RigDef, dt: number):
 
   if (s.boosting) {
     along = rig.maxSpeed * rig.boost.mult;
-    lateral *= Math.exp(-rig.boost.grip * dt);
+    lateral *= Math.exp(-rig.boost.grip * (s.slip ? 0.3 : 1) * dt);
   } else {
-    const accel = rig.maxSpeed / DRIVE.timeToCruise;
-    const brake = rig.maxSpeed / DRIVE.timeToCoast;
+    const accel = (rig.maxSpeed / DRIVE.timeToCruise) * (s.slip ? OIL.accel : 1);
+    const brake = (rig.maxSpeed / DRIVE.timeToCoast) * (s.slip ? OIL.brake : 1);
     // Power fades in as the nose comes round, so a reversal turns before it drives.
     const align = clamp((Math.cos(err) - 0.1) / 0.75, 0, 1);
     let target = steering ? rig.maxSpeed * mag * align : 0;
@@ -84,11 +87,11 @@ export function stepDrive(s: DriveState, cmd: Command, rig: RigDef, dt: number):
     let rate = Math.abs(target) > Math.abs(along) && target * along >= 0 ? accel : brake;
     if (cmd.hold) {
       target = 0;
-      rate = rig.maxSpeed / DRIVE.handbrakeStopTime;
+      rate = (rig.maxSpeed / DRIVE.handbrakeStopTime) * (s.slip ? OIL.brake : 1);
     }
     if (staggered) rate *= DRIVE.staggerAccel;
     along = moveToward(along, target, rate * dt);
-    lateral *= Math.exp(-(staggered ? DRIVE.staggerLateralDamp : DRIVE.lateralDamp) * dt);
+    lateral *= Math.exp(-(staggered ? DRIVE.staggerLateralDamp : DRIVE.lateralDamp) * (s.slip ? OIL.slide : 1) * dt);
   }
 
   return { vx: f.x * along + side.x * lateral, vz: f.z * along + side.z * lateral, omega };

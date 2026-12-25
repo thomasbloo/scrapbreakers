@@ -4,11 +4,12 @@ import type { Vec2 } from './math';
 import type { HullBody } from './physics';
 
 export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
-  | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck';
+  | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck'
+  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend';
 
 /** Attacks in progress. Team mates wait their turn, and nothing steers mid-attack. */
 export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([
-  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck',
+  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl',
 ]);
 
 export interface RobotPart extends Fitting {
@@ -17,7 +18,7 @@ export interface RobotPart extends Fitting {
   intact: boolean;
   /** Seconds until it can act again: a saw's next bite, a blade's next sweep, a gun's next shot. */
   cooldown: number;
-  /** Saws only: cutting right now. */
+  /** Cutting, burning or repairing right now. */
   biting: boolean;
   /** Remembers a press made just before the cooldown ended. */
   buffer: number;
@@ -34,6 +35,9 @@ export interface RobotPart extends Fitting {
   aiming: boolean;
   /** Coils only: touches counted toward the next arc. */
   charge: number;
+  /** Flamethrowers only: the trigger, and heat from 0 to 1. */
+  held: boolean;
+  heat: number;
 }
 
 /** Where a hit came from: the first hit in the chain and every effect it has already passed through. */
@@ -85,8 +89,17 @@ export class Robot {
   carry: Vec2 = { x: 0, z: 0 };
   /** When it was last allowed to start an attack. */
   attackGranted = -Infinity;
-  /** Next burn from a fire vent. */
+  /** Next burn from a vent or from oil, and next cut from a floor saw. */
   burn = 0;
+  sawn = 0;
+  slip = false;
+  /** Fight time of the last damage of any kind, and health its repair arm has given back. */
+  hurtAt = 0;
+  mended = 0;
+  /** Everything within reach on all sides, announced and then hitting. */
+  whirl: { on: boolean; radius: number; damage: number } | null = null;
+  /** When the whirl may next hit each robot. */
+  whirlNext: number[] = [];
 
   intent: Intent = 'idle';
   /** Announced attack line, drawn on the floor. */
@@ -100,7 +113,7 @@ export class Robot {
     this.parts = fittings.map((f) => ({
       part: f.part, mount: f.mount, durability: breakable ? PARTS[f.part].durability ?? PART_RULES.durability : Infinity, intact: true,
       cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, struck: [],
-      turret: hull.heading, ammo: CANNON.magazine, reload: 0, aiming: false, charge: 0,
+      turret: hull.heading, ammo: CANNON.magazine, reload: 0, aiming: false, charge: 0, held: false, heat: 0,
     }));
     this.actions = actionsOf(rig, this.parts).map((a) => ({
       kind: a.kind, part: this.parts.find((p) => p.mount === a.fitting?.mount) ?? null,

@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { BARREL } from '../config/arenas';
 import { MOD_RULES } from '../config/mods';
 import { RUN } from '../config/run';
-import { ENEMY_LOADOUTS, PARTS, PART_RULES, STOCK, type EnemyId, type Fitting, type Mount } from '../config/parts';
-import { ARENA, BLADE, CANNON, MAGNET, MINE, SHOVE, type PlayerRigId } from '../config/tuning';
+import { ENEMY_LOADOUTS, PARTS, PART_RULES, STOCK, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
+import { ARENA, BLADE, BOSSES, CANNON, FLAME, MAGNET, MINE, SHOVE, type PlayerRigId } from '../config/tuning';
 import { CAMERA_PITCH } from '../input/commander';
 import { Duel, type SimEvent } from '../sim/duel';
 import { DEG, clamp, forward, headingOf, lerp, lerpAngle, wrapAngle, type Vec2 } from '../sim/math';
@@ -12,9 +12,9 @@ import type { Robot, RobotPart } from '../sim/robot';
 import { insideMargin } from '../sim/rules';
 import { buildArena, type Arena } from './arena';
 import { Effects } from './effects';
-import { ARM, PAINT, buildRobot, type PartModel, type RobotModel } from './models';
+import { ARM, FLAIL_REACH, PAINT, buildRobot, type PartModel, type RobotModel } from './models';
 import { buildLayout, type Layout } from './layout';
-import { blobTexture, buildAimLine, buildChevrons, buildCone, buildHurtFan, buildSawFan, buildShoveFan, buildSlashFan } from './overlays';
+import { blobTexture, buildAimLine, buildChevrons, buildCone, buildFlameFan, buildHurtFan, buildSawFan, buildShoveFan, buildSlashFan, buildWhirlRing } from './overlays';
 
 const FOV = 38;
 const FIGHT_DISTANCE = 18.5;
@@ -58,13 +58,16 @@ export class View {
   private layout: Layout | null = null;
   /** What each opponent may be announcing, one set per opponent. */
   private warnings = Array.from({ length: RUN.maxFoes }, () => ({
-    chevrons: buildChevrons(), saw: buildSawFan(), aim: buildAimLine(true), shove: buildShoveFan(),
+    chevrons: buildChevrons(), saw: buildSawFan(), aim: buildAimLine(true), shove: buildShoveFan(), flame: buildFlameFan(), whirl: buildWhirlRing(),
   }));
   private cone = buildCone();
   private beaconPulse = 0;
   /** Two of each, one per action button. */
   private aimLines = [buildAimLine(), buildAimLine()];
   private slashes = [buildSlashFan(), buildSlashFan()];
+  /** The player's own reach with fire and chain. */
+  private burning = [buildFlameFan(), buildFlameFan()];
+  private whirling = buildWhirlRing();
   private hurt = buildHurtFan();
   private hurtLife = 0;
   private blob = new THREE.MeshBasicMaterial({ map: blobTexture(), transparent: true, depthWrite: false });
@@ -106,7 +109,7 @@ export class View {
   }
 
   private overlays(): { mesh: THREE.Mesh }[] {
-    return [this.hurt, this.cone, ...this.aimLines, ...this.slashes, ...this.warnings.flatMap((w) => Object.values(w))];
+    return [this.hurt, this.cone, this.whirling, ...this.burning, ...this.aimLines, ...this.slashes, ...this.warnings.flatMap((w) => Object.values(w))];
   }
 
   private setLayout(next: Layout | null): void {
@@ -182,6 +185,7 @@ export class View {
     this.arena.setZone(1, false, 0);
     for (const o of this.overlays()) o.mesh.visible = false;
     for (const p of this.showcase.parts) {
+      if (p.fitting.part === 'flail') poseChain(p, Math.PI + 0.5, 0.62);
       if (p.fitting.part !== 'swing' || !p.mover) continue;
       const angle = p.fitting.mount === 'front' ? -0.5 : armRest(p.fitting.mount);
       poseArm(p, angle, p.fitting.mount === 'front' ? 1 : 0.62);
@@ -210,7 +214,7 @@ export class View {
       this.scene.add(model.root, shadow, marker);
       return {
         model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, spin: 0,
-        arms: gear.map((f) => ({ angle: armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
+        arms: gear.map((f) => ({ angle: chained(f.part) ? MOUNT_YAW[f.mount] : armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
         bar: marker.getObjectByName('fill') as THREE.Mesh | undefined ?? null,
       };
     });
@@ -245,7 +249,7 @@ export class View {
           const h = e.hit;
           const actor = this.actors[h.target];
           if (!actor || h.weapon === 'zone') break;
-          if (h.weapon === 'fire') {
+          if (h.weapon === 'fire' || h.weapon === 'oil' || h.weapon === 'flame') {
             actor.flash = 0.5;
             break;
           }
@@ -299,6 +303,12 @@ export class View {
         }
         case 'fuse':
           fx.ring(e.at, BARREL.blast, 0.5, 0xff5030);
+          break;
+        case 'oilLit':
+          fx.ring(e.at, 4, 0.6, 0xff7a1f);
+          break;
+        case 'mend':
+          this.mendLine(e.from, e.to);
           break;
         case 'mod':
           fx.ring(e.at, 2.4, 0.4, 0xb98cff);
@@ -437,7 +447,7 @@ export class View {
     const kickAlong = a.kick.x * f.x + a.kick.z * f.z;
     const kickSide = a.kick.x * f.z - a.kick.z * f.x;
     const motion = this.reducedMotion ? 0.4 : 1;
-    const rev = r.intent === 'telegraph' || r.intent === 'locked' || r.intent === 'windup' || r.intent === 'suck' ? Math.sin(this.clock * 70) * 0.025 * motion : 0;
+    const rev = r.intent === 'telegraph' || r.intent === 'locked' || r.intent === 'windup' || r.intent === 'suck' || r.intent === 'ignite' || r.intent === 'spinwarn' ? Math.sin(this.clock * 70) * 0.025 * motion : 0;
     model.body.rotation.x = (kickAlong * 0.22 - (r.boosting ? 0.07 : 0)) * motion + rev;
     model.body.rotation.z = (-kickSide * 0.25 + clamp(r.omega * along * 0.0016, -0.06, 0.06)) * motion;
     model.body.position.y = rev;
@@ -479,8 +489,9 @@ export class View {
       p.group.visible = state?.intact ?? true;
       if (p.spinner && !r.dead) p.spinner.rotation.y += dt * (r.sawRunning ? (r.intent === 'spinup' || r.intent === 'press' ? 34 : 20) : 0.6);
       if (!state) return;
-      this.poseMover(a, p, state, i, heading, dt);
-      if (state.biting && dt > 0 && Math.random() < 0.6) {
+      this.poseMover(a, p, state, i, heading, dt, r.whirl);
+      if (state.part === 'flamer' && state.biting && dt > 0) this.breathe(r, state.mount, dt);
+      if ((state.part === 'saw' || state.part === 'drum') && state.biting && dt > 0 && Math.random() < 0.6) {
         const d = p.fitting.mount === 'left' ? 1 : -1;
         const f = forward(r.heading);
         const reach = r.rig.half.x + 0.7;
@@ -497,7 +508,32 @@ export class View {
     });
   }
 
-  private poseMover(a: Actor, p: PartModel, state: RobotPart, index: number, heading: number, dt: number): void {
+  /** Tongues of fire that thin out where the damage stops. */
+  private breathe(r: Robot, mount: Mount, dt: number): void {
+    const n = Duel.nozzle(r, mount);
+    for (let i = Math.ceil(dt * 150 * this.effects.density); i > 0; i--) {
+      const f = forward(n.heading + (Math.random() - 0.5) * 2 * FLAME.halfDeg * DEG);
+      const v = 11 + Math.random() * 5;
+      this.effects.puff(n.x, 0.7, n.z, {
+        color: [0xffe08a, 0xff8a1f, 0xff4a14][i % 3]!, size: 0.5, life: 0.3, vx: f.x * v + r.vel.x, vz: f.z * v + r.vel.z, vy: 0.5, alpha: 0.85, grow: 3.4,
+      });
+    }
+  }
+
+  /** A green arc from the arm to its patient, or a wisp over itself. */
+  private mendLine(from: Vec2, to: Vec2): void {
+    const gap = Math.hypot(to.x - from.x, to.z - from.z);
+    const n = gap < 0.5 ? 3 : 12;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      this.effects.puff(from.x + (to.x - from.x) * t, 1.3 + Math.sin(t * Math.PI) * 0.7, from.z + (to.z - from.z) * t, {
+        color: i % 2 ? 0xd8ffe6 : PAINT.mend, size: 0.4, life: 0.45, vy: 0.8, alpha: 0.95, grow: 1.2,
+      });
+    }
+    this.effects.ring(to, 1.9, 0.4, PAINT.mend);
+  }
+
+  private poseMover(a: Actor, p: PartModel, state: RobotPart, index: number, heading: number, dt: number, whirl: Robot['whirl']): void {
     if (!p.mover) return;
     const mount = p.fitting.mount;
     if (state.part === 'cannon') {
@@ -507,6 +543,15 @@ export class View {
       const t = state.active;
       const out = t < 0 ? 0 : t < SHOVE.windup ? -0.15 : 1.1 * (1 - (t - SHOVE.windup) / (SHOVE.extended - SHOVE.windup));
       p.mover.position.z = out;
+    } else if (chained(state.part)) {
+      const arm = a.arms[index]!;
+      const rest = MOUNT_YAW[mount];
+      const k = 1 - Math.exp(-7 * dt);
+      if (whirl) arm.angle += (whirl.on ? 15 : 6) * dt;
+      else arm.angle += wrapAngle(rest - arm.angle) * k;
+      const full = whirl ? (whirl.radius - 0.35) / FLAIL_REACH : 0.62;
+      arm.reach += ((whirl && !whirl.on ? 0.8 : full) - arm.reach) * k;
+      poseChain(p, arm.angle, arm.reach);
     } else if (state.part === 'swing') {
       const arm = a.arms[index]!;
       const swinging = state.active >= 0;
@@ -540,6 +585,14 @@ export class View {
       const wall = duel.physics.rayWall(from, forward(gun.turret), CANNON.range);
       line.set(from.x, from.z, gun.turret, wall?.distance ?? CANNON.range);
     });
+
+    const jets = p.parts.filter((x) => x.part === 'flamer');
+    this.burning.forEach((fan, i) => {
+      const jet = jets[i];
+      fan.mesh.visible = !!jet?.biting;
+      if (jet) this.poseFlame(fan, p, me, jet.mount, 0.3);
+    });
+    this.poseWhirl(this.whirling, p, me);
 
     const arms = p.parts.filter((x) => x.part === 'swing');
     this.slashes.forEach((fan, i) => {
@@ -581,6 +634,28 @@ export class View {
     this.hurt.uniforms.uAlpha.value = Math.min(1, this.hurtLife * 3);
   }
 
+  private poseFlame(fan: ReturnType<typeof buildFlameFan>, r: Robot, at: Placed, mount: Mount, alpha: number): void {
+    const n = Duel.nozzle(r, mount);
+    fan.mesh.position.set(n.x + at.x - r.pos.x, 0.058, n.z + at.z - r.pos.z);
+    fan.mesh.rotation.y = n.heading;
+    fan.uniforms.uHead.value = 2;
+    fan.uniforms.uTail.value = 9;
+    fan.uniforms.uAlpha.value = alpha;
+  }
+
+  private poseWhirl(ring: ReturnType<typeof buildWhirlRing>, r: Robot, at: Placed): void {
+    ring.mesh.visible = !!r.whirl;
+    if (!r.whirl) return;
+    ring.mesh.position.set(at.x, 0.056, at.z);
+    ring.mesh.scale.setScalar(r.whirl.radius);
+    ring.uniforms.uHead.value = 4;
+    ring.uniforms.uTail.value = 40;
+    const { uColor, uAlpha } = ring.uniforms;
+    if (r.index === 0) uColor.value.set(1, 0.93, 0.7);
+    else uColor.value.set(1, r.whirl.on ? 0.14 : 0.62, 0.06);
+    uAlpha.value = r.index === 0 ? 0.45 : r.whirl.on ? 0.8 : 0.35 + 0.35 * Math.sin(this.clock * 16) ** 2;
+  }
+
   /** Everything an opponent is about to do, drawn on the floor before it does it. */
   private poseWarnings(duel: Duel, foe: Robot, at: Placed, w: View['warnings'][number]): void {
     const line = foe.chargeLine;
@@ -615,6 +690,12 @@ export class View {
       w.shove.uniforms.uTail.value = 9;
       w.shove.uniforms.uAlpha.value = foe.intent === 'shove' ? 0.95 : 0.4 + 0.3 * Math.sin(this.clock * 18) ** 2;
     }
+    const jet = foe.find('flamer');
+    if (jet && (foe.intent === 'ignite' || foe.intent === 'burn')) {
+      w.flame.mesh.visible = true;
+      this.poseFlame(w.flame, foe, at, jet.mount, foe.intent === 'burn' ? 0.7 : 0.35 + 0.35 * Math.sin(this.clock * 18) ** 2);
+    }
+    this.poseWhirl(w.whirl, foe, at);
     if (foe.intake) {
       this.cone.mesh.visible = true;
       this.cone.mesh.position.set(at.x, 0.055, at.z);
@@ -628,7 +709,7 @@ export class View {
   private moveCamera(duel: Duel, shown: Placed[], dt: number): void {
     const me = shown[0]!;
     const foe = shown[duel.foe.index]!;
-    const distance = duel.robots.length > 2 || duel.foe.rig.id === 'harvester' ? GROUP_DISTANCE : FIGHT_DISTANCE;
+    const distance = duel.robots.length > 2 || BOSSES.includes(duel.foe.rig.id as EnemyId) ? GROUP_DISTANCE : FIGHT_DISTANCE;
     const intro = duel.phase === 'countdown' && duel.countdown > 0.9;
     const gap = Math.hypot(foe.x - me.x, foe.z - me.z);
     const near = clamp(1.25 - gap / 12, 0, 1);
@@ -678,6 +759,15 @@ export class View {
 /** Folded pose. The front arm lies back along the right flank, a side arm points ahead along its own. */
 function armRest(mount: Mount): number {
   return mount === 'left' ? 0.12 : mount === 'right' ? -0.12 : -2.5;
+}
+
+const chained = (part: PartId): boolean => part === 'flail' || part === 'rotor';
+
+/** `reach` 1 is a chain at full stretch. */
+function poseChain(p: PartModel, angle: number, reach: number): void {
+  p.mover!.rotation.y = angle;
+  p.mover!.children[0]!.scale.z = reach;
+  p.barrel!.position.z = FLAIL_REACH * reach;
 }
 
 /** Turn an arm so its tip lies at `angle` as seen from the robot's centre, whatever its pivot. */

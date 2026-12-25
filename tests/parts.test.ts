@@ -53,7 +53,7 @@ describe('component damage', () => {
   it('a broken part comes off once, frees its space and loses its effect', () => {
     const { duel, puppet } = setup('gunner', [6, 0, WEST], trial);
     place(duel, 0, 0, 0, EAST);
-    const e = run(duel, 2.4, { aim: EAST, fire: true });
+    const e = run(duel, 6, { aim: EAST, fire: true });
     expect(e.filter((x) => x.type === 'partBroken')).toHaveLength(1);
     expect(duel.foe.has('spikes')).toBe(false);
     expect(duel.foe.rig.spikes).toBe(false);
@@ -73,7 +73,7 @@ describe('component damage', () => {
     const { duel } = setup('gunner', [6, 0, EAST], trial);
     place(duel, 0, 0, 0, EAST);
     const full = duel.foe.rig.boost.duration;
-    run(duel, 2.4, { aim: EAST, fire: true });
+    run(duel, 6, { aim: EAST, fire: true });
     expect(duel.foe.has('afterburner')).toBe(false);
     expect(duel.foe.rig.boost.duration).toBeCloseTo(full - PART_RULES.afterburnerBoost);
   });

@@ -1,7 +1,7 @@
 import { ARENAS, ARENA_IDS, type ArenaId } from '../config/arenas';
 import { INTRO } from '../config/parts';
 import { RUN } from '../config/run';
-import { RIGS, type EnemyId } from '../config/tuning';
+import { BOSSES, RIGS, type EnemyId } from '../config/tuning';
 import { ENEMY_LOADOUTS } from '../config/parts';
 import type { DuelOptions } from '../sim/duel';
 import { $ } from './hud';
@@ -10,11 +10,12 @@ interface Line { id: string; name: string; foes: EnemyId[]; freeForAll?: boolean
 
 const solo = (id: EnemyId): Line => ({ id, name: RIGS[id].name, foes: [id] });
 const LINES: Line[] = [
-  ...(['rammer', 'sidewinder', 'marksman', 'mauler', 'bruiser', 'bulwark'] as const).map(solo),
+  ...(['rammer', 'sidewinder', 'marksman', 'torch', 'mauler', 'bruiser', 'bulwark'] as const).map(solo),
   { id: 'drones', name: 'Three drones', foes: ['drone', 'drone', 'drone'], note: 'A swarm. They attack one at a time.' },
+  { id: 'welded', name: 'Mauler + Welder', foes: ['mauler', 'welder'], note: 'The Welder keeps repairing its partner. Take it out first.' },
   { id: 'pair', name: 'Rammer + Marksman', foes: ['rammer', 'marksman'], note: 'They work together, but attack one at a time.' },
   { id: 'threeway', name: 'Three-way', foes: ['rammer', 'sidewinder'], freeForAll: true, note: 'Rammer and Sidewinder. They fight each other as well as you.' },
-  { ...solo('harvester'), name: 'Harvester' },
+  ...BOSSES.map(solo),
 ];
 
 /** Pick any opponents and any arena for a one-off fight. */

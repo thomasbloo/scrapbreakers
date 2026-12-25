@@ -6,6 +6,7 @@ import { encounterName, gearOf, type Encounter } from '../run/encounters';
 import type { Plan } from '../run/garage';
 import type { Run } from '../run/run';
 import { $ } from './hud';
+import { drawMap } from './map';
 import { controlsLine, mountChips, statRows } from './stats';
 
 export interface StopHooks {
@@ -54,6 +55,7 @@ export class StopScreen {
     $('stop-list').innerHTML = $('stop-acts').innerHTML = $('stop-mounts').innerHTML = '';
     $('stop-stats').innerHTML = statRows(r.rig, l.fittings, l.fittings);
     $('stop-note').innerHTML = '';
+    $('stop-map').innerHTML = r.phase === 'route' ? drawMap(r.state) : '';
     $('stop-note').classList.remove('bad');
     $('stop-undo').hidden = !r.canUndo;
     $('stop-hull').innerHTML = `<b>${l.scrap} scrap</b> Hull ${Math.round((l.hp / r.maxHp) * 100)}%`;
@@ -89,7 +91,10 @@ export class StopScreen {
         });
     });
     const e = r.encounter;
-    $('stop-note').textContent = e.freeForAll ? 'They fight each other as well as you.' : e.foes.length > 1 ? 'They work together, but attack one at a time.' : INTRO[e.foes[0]!.id];
+    $('stop-note').textContent = e.freeForAll ? 'They fight each other as well as you.'
+      : e.foes.some((f) => f.id === 'welder') ? INTRO.welder
+      : e.foes.length === 1 ? INTRO[e.foes[0]!.id]
+      : fight >= RUN.pairsFrom ? 'They work together, two attacking at once.' : 'They work together, but attack one at a time.';
     $('stop-go').textContent = 'Fight';
     this.hooks.show(r.loadout.fittings, null);
   }

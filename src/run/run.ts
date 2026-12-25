@@ -54,6 +54,8 @@ export interface RunState {
   readonly choice: Choice | null;
   readonly modOffers: readonly ModId[];
   readonly shop: Shop | null;
+  /** Which way was taken at each fight so far. Missing in saves from older builds. */
+  readonly trail?: readonly (number | null)[];
 }
 
 const refuse = (reason: string): Plan => ({ ok: false, reason, remove: null });
@@ -77,7 +79,7 @@ export class Run {
     return new Run({
       version: 1, seed: seed >>> 0, rig, fight: 1, phase: 'fight', options: encountersFor(seed >>> 0, 1), picked: 0,
       loadout: { hp: RIGS[rig].hp, fittings: STOCK[rig], spares: [], scrap: RUN.startScrap },
-      mods: [], wins: 0, elites: 0, time: 0, broken: [], offers: [], choice: null, modOffers: [], shop: null,
+      mods: [], wins: 0, elites: 0, time: 0, broken: [], offers: [], choice: null, modOffers: [], shop: null, trail: [0],
     });
   }
 
@@ -114,7 +116,9 @@ export class Run {
 
   /** Commit to the chosen fight. From here until it ends, a reload comes back to this exact moment. */
   enter(): boolean {
-    return this.s.phase === 'route' && this.set({ phase: 'fight' }, 'final');
+    const { fight, picked, trail = [] } = this.s;
+    const next = Array.from({ length: fight }, (_, i) => (i === fight - 1 ? picked : trail[i] ?? null));
+    return this.s.phase === 'route' && this.set({ phase: 'fight', trail: next }, 'final');
   }
 
   // Fight
