@@ -17,7 +17,7 @@ export interface StopHooks {
   moved(): void;
 }
 
-type Pick = { kind: 'part'; index: number; mount: Mount | 'store' } | { kind: 'mod' } | { kind: 'repair' } | { kind: 'reroll' };
+type Pick = { kind: 'part'; index: number; mount: Mount | 'store' } | { kind: 'mod' } | { kind: 'repair' } | { kind: 'mend' } | { kind: 'reroll' };
 
 const TIER = { standard: '', elite: 'Elite', boss: 'Boss' } as const;
 
@@ -132,11 +132,12 @@ export class StopScreen {
     if (p.kind === 'part') return r.planBuy(p.index, p.mount);
     if (p.kind === 'mod') return r.planMod();
     if (p.kind === 'repair') return r.planRepair();
+    if (p.kind === 'mend') return r.planMend();
     return null;
   }
 
   private buy(r: Run, p: Pick): void {
-    const done = p.kind === 'part' ? r.buyPart(p.index, p.mount) : p.kind === 'mod' ? r.buyMod() : p.kind === 'repair' ? r.repair() : r.reroll();
+    const done = p.kind === 'part' ? r.buyPart(p.index, p.mount) : p.kind === 'mod' ? r.buyMod() : p.kind === 'repair' ? r.repair() : p.kind === 'mend' ? r.mendPart() : r.reroll();
     if (done && p.kind !== 'repair') this.pick = null;
     this.render();
   }
@@ -162,7 +163,9 @@ export class StopScreen {
     });
     if (shop.mod) cell('mod', MODS[shop.mod].name, 'Modifier', MOD_RULES.price, { kind: 'mod' });
     else cell('mod', 'Sold', 'No modifier left', null, { kind: 'mod' });
-    cell('repair', 'Repair', `Up to ${Math.round(r.maxHp * RUN.shopRepair)} health`, RUN.repairPrice, { kind: 'repair' });
+    const hurt = r.loadout.broken[r.worstLoss];
+    if (hurt) cell('mend', `Mend ${PARTS[hurt.part].name.toLowerCase()}`, 'Broken off in a fight', RUN.mendPrice, { kind: 'mend' });
+    cell('repair', 'Repair hull', `Up to ${Math.round(r.maxHp * RUN.shopRepair)} health`, RUN.repairPrice, { kind: 'repair' });
     cell('reroll', 'New stock', 'Cannot be undone', r.rerollPrice, { kind: 'reroll' });
 
     let after = fittings;
@@ -173,7 +176,7 @@ export class StopScreen {
       const part = p.kind === 'part' ? shop.parts[p.index]! : null;
       if (plan?.ok) after = plan.loadout.fittings;
       if (p.kind === 'part' && p.mount !== 'store') light = p.mount;
-      note = part ? PARTS[part].effect : p.kind === 'mod' ? `${MODS[shop.mod!].effect} ${this.needs(shop.mod!)}.` : p.kind === 'repair' ? 'Patches the hull now.' : 'Replaces everything on the shelf.';
+      note = part ? PARTS[part].effect : p.kind === 'mod' ? `${MODS[shop.mod!].effect} ${this.needs(shop.mod!)}.` : p.kind === 'repair' ? 'Patches the hull now.' : p.kind === 'mend' ? 'Goes back where it was, or to storage if that place is taken.' : 'Replaces everything on the shelf.';
       if (plan && !plan.ok) note = plan.reason;
       else if (plan?.ok && plan.displaced) note += ` Your ${PARTS[plan.displaced].name.toLowerCase()} goes to storage.`;
       const short = p.kind === 'reroll' && scrap < r.rerollPrice;
@@ -188,10 +191,10 @@ export class StopScreen {
         });
       }
       const b = document.createElement('button');
-      const price = part ? PARTS[part].price : p.kind === 'mod' ? MOD_RULES.price : p.kind === 'repair' ? RUN.repairPrice : r.rerollPrice;
+      const price = part ? PARTS[part].price : p.kind === 'mod' ? MOD_RULES.price : p.kind === 'repair' ? RUN.repairPrice : p.kind === 'mend' ? RUN.mendPrice : r.rerollPrice;
       b.id = 'buy';
       b.className = 'strong';
-      b.textContent = `${p.kind === 'repair' ? 'Repair' : p.kind === 'reroll' ? 'Swap stock' : 'Buy'} for ${price}`;
+      b.textContent = `${p.kind === 'repair' ? 'Repair' : p.kind === 'mend' ? 'Mend' : p.kind === 'reroll' ? 'Swap stock' : 'Buy'} for ${price}`;
       b.disabled = blocked;
       b.addEventListener('click', () => this.buy(r, p));
       $('stop-acts').append(b);

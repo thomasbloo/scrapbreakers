@@ -8,6 +8,8 @@ export interface Loadout {
   fittings: Fitting[];
   /** Parts in storage. */
   spares: PartId[];
+  /** Parts knocked off in a fight, with the place they came from. Useless until mended, and in nobody's way. */
+  broken: Fitting[];
   scrap: number;
 }
 
@@ -75,6 +77,16 @@ export function move(rig: PlayerRigId, from: Loadout, at: Mount, to: Mount): Pla
 export function store(from: Loadout, part: PartId): Plan {
   if (from.spares.length >= PART_RULES.maxSpares) return no(FULL);
   return { ok: true, loadout: { ...from, spares: [...from.spares, part] }, displaced: null };
+}
+
+/** Put a broken part back in order: where it was if that still works, else into storage. */
+export function mend(rig: PlayerRigId, from: Loadout, index: number): Plan {
+  const f = from.broken[index];
+  if (!f) return no('Nothing is broken.');
+  const rest = { ...from, broken: from.broken.filter((_, i) => i !== index) };
+  const taken = from.fittings.some((x) => x.mount === f.mount);
+  const back = taken ? null : place(rig, rest, f.part, f.mount);
+  return back?.ok ? back : store(rest, f.part);
 }
 
 export function takeOff(from: Loadout, mount: Mount): Plan {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BARREL } from '../config/arenas';
 import { MOD_RULES } from '../config/mods';
 import { RUN } from '../config/run';
-import { ENEMY_LOADOUTS, PARTS, PART_RULES, STOCK, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
+import { ENEMY_LOADOUTS, STOCK, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { ARENA, BLADE, BOSSES, CANNON, FLAME, MAGNET, MINE, SHOVE, type PlayerRigId } from '../config/tuning';
 import { CAMERA_PITCH } from '../input/commander';
 import { Duel, type SimEvent } from '../sim/duel';
@@ -498,11 +498,12 @@ export class View {
         const at = { x: r.pos.x + f.z * d * reach, z: r.pos.z - f.x * d * reach };
         this.effects.spark(at, { x: -f.x, z: -f.z }, 2, 8, 0.9);
       }
-      const targetable = Number.isFinite(state.durability) && state.intact;
+      const left = clamp(state.durability / state.full, 0, 1);
+      // An opponent's gear is outlined as a target. Yours only once it is in danger.
+      const targetable = Number.isFinite(state.full) && state.intact && (r.index > 0 || left < 0.5);
       p.frame.visible = targetable;
       if (!targetable) return;
       // Teal while sound, orange as it is about to go. A survivor stays lit on the wreck.
-      const left = clamp(state.durability / (PARTS[state.part].durability ?? PART_RULES.durability), 0, 1);
       p.frame.material.color.setHex(left > 0.99 ? 0x7ff0e0 : left > 0.5 ? 0xffd27a : 0xff7a3a);
       p.frame.material.opacity = r.dead ? 1 : 0.8;
     });

@@ -69,7 +69,7 @@ export class SalvageScreen {
     $('salvage-next').innerHTML = `<b>${loadout.scrap} scrap</b> Hull patched up to ${Math.round((loadout.hp / r.maxHp) * 100)}%`;
     const go = $<HTMLButtonElement>('salvage-go');
     const part = s.kind === 'part' ? PARTS[s.part].name.toLowerCase() : '';
-    go.textContent = s.kind === 'part' ? `${s.mount === 'store' ? 'Store' : 'Fit'} ${part}` : s.kind === 'repair' ? 'Repair' : 'Take scrap';
+    go.textContent = s.kind === 'part' ? `${s.mount === 'store' ? 'Store' : 'Fit'} ${part}` : s.kind === 'repair' ? 'Repair' : s.kind === 'mend' ? 'Mend it' : 'Take scrap';
     go.disabled = !plan.ok;
     this.hooks.show(after, plan.ok && s.kind === 'part' && s.mount !== 'store' ? s.mount : null);
   }
@@ -82,6 +82,7 @@ export class SalvageScreen {
     const mine = same(this.selection);
     b.setAttribute('aria-checked', String(mine));
     const [name, line] = o.kind === 'scrap' ? [`Strip it for ${o.amount} scrap`, 'Spend it at the next service stop.']
+      : o.kind === 'mend' ? [`Mend your ${PARTS[o.part].name.toLowerCase()}`, 'It broke in a fight. Put it back in working order.']
       : o.kind === 'repair' ? ['Basic repair', `Restores up to ${o.hp} health.`] : [PARTS[o.part].name, PARTS[o.part].effect];
     b.dataset.offer = o.kind === 'part' ? o.part : o.kind;
     b.innerHTML = `<b>${name}${same(best) ? '<em>Suggested</em>' : ''}</b><span>${line}</span>`;

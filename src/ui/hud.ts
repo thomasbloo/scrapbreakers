@@ -1,12 +1,12 @@
 import { MODS } from '../config/mods';
-import { PARTS, PART_RULES } from '../config/parts';
+import { PARTS } from '../config/parts';
 import { RUN } from '../config/run';
 import { BLADE, CANNON, COIL, FLAIL, MAGNET, REPAIR, SHOVE, type RigDef } from '../config/tuning';
 import type { TouchController } from '../input/touch';
 import type { View } from '../render/view';
 import type { Duel, HitInfo, SimEvent, WeaponId } from '../sim/duel';
 import { clamp } from '../sim/math';
-import type { Action, Intent, Robot } from '../sim/robot';
+import type { Action, Intent, Robot, RobotPart } from '../sim/robot';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -88,10 +88,12 @@ export class Hud {
     const rig: RigDef = duel.player.rig;
     $('me-name').textContent = rig.name;
     this.listFoes(duel);
+    $('me-parts').innerHTML = this.chips(duel.player.parts.filter((p) => Number.isFinite(p.full)));
     const actions = duel.player.actions;
     this.buttons.forEach((el, i) => {
       const kind = actions[i]?.kind;
       el.hidden = !kind;
+      el.classList.remove('gone');
       el.querySelector('.icon')!.innerHTML = kind ? ICONS[kind]! : '';
       el.querySelector('label')!.textContent = kind ? LABELS[kind]! : '';
       el.querySelector<HTMLElement>('.pips')!.hidden = kind !== 'gun';
@@ -117,9 +119,25 @@ export class Hud {
     this.foes.innerHTML = list.map((r) => `<div class="foe-row" data-index="${r.index}">
       <div class="who"><b class="foe-name">${r.rig.name}</b><span></span></div>
       <div class="hp"><i class="lag"></i><i class="fill"></i></div>
-      <div class="foe-parts">${several ? '' : r.parts.filter((p) => p.part !== 'drum')
-        .map((p) => `<div data-mount="${p.mount}">${PARTS[p.part].name}<i></i></div>`).join('')}</div>
+      <div class="foe-parts">${several ? '' : this.chips(r.parts.filter((p) => p.part !== 'drum'))}</div>
       <div class="note intent"></div></div>`).join('');
+  }
+
+  private chips(parts: RobotPart[]): string {
+    return parts.map((p) => `<div data-mount="${p.mount}">${PARTS[p.part].name}<i></i></div>`).join('');
+  }
+
+  /** How much each part has left. */
+  private wear(r: Robot, holder: HTMLElement): void {
+    for (const part of r.parts) {
+      const el = holder.querySelector<HTMLElement>(`[data-mount=${part.mount}]`);
+      if (!el) continue;
+      const left = part.intact ? clamp(part.durability / part.full, 0, 1) : 0;
+      this.cache.set(`part${r.index}-${part.mount}`, left.toFixed(2), () => {
+        el.className = !part.intact ? 'lost' : left < 0.6 ? 'worn' : '';
+        el.querySelector('i')!.style.transform = `scaleX(${left})`;
+      });
+    }
   }
 
   private updateFoe(duel: Duel, r: Robot): void {
@@ -136,15 +154,7 @@ export class Hud {
       const [text, cls] = INTENTS[v as Intent];
       row.querySelector('.intent')!.innerHTML = text ? `<span class="${cls}"><b>${text}</b></span>` : '';
     });
-    for (const part of r.parts) {
-      const el = row.querySelector<HTMLElement>(`[data-mount=${part.mount}]`);
-      if (!el) continue;
-      const left = part.intact ? clamp(part.durability / (PARTS[part.part].durability ?? PART_RULES.durability), 0, 1) : 0;
-      c.set(`part${r.index}-${part.mount}`, left.toFixed(2), () => {
-        el.className = !part.intact ? 'lost' : left < 0.6 ? 'worn' : '';
-        el.querySelector('i')!.style.transform = `scaleX(${left})`;
-      });
-    }
+    this.wear(r, row);
   }
 
   hide(): void { this.root.hidden = true; }
@@ -161,11 +171,24 @@ export class Hud {
       } else if (e.type === 'mod') this.float(view, e.at.x, e.at.z, MODS[e.mod].name, 'mod', 18);
       else if (e.type === 'result' && e.result.by === 'decision') this.say('Time', '', 1);
       else if (e.type === 'partBroken') {
-        this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} destroyed`, 'part', 22);
-      } else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
+        this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} ${e.robot ? 'destroyed' : 'lost'}`, e.robot ? 'part' : 'hurt', 22);
+        if (e.robot === 0) this.loseControl(duel);
+      } else if (e.type === 'unarmed') this.say('No weapons left', 'Ram its sides. Your bent brackets cut like spikes.', 2.8);
+      else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
       else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, e.reason === 'arc' ? 'Turn the gun side to it' : 'Out of range', 'info', 17);
       else if (e.type === 'hit') this.hit(e.hit, view);
     }
+  }
+
+  /** A button or lamp whose part has gone says so and goes dark. */
+  private loseControl(duel: Duel): void {
+    const p = duel.player;
+    p.actions.forEach((a, i) => {
+      if (!a.part || a.part.intact) return;
+      this.buttons[i]!.classList.add('gone');
+      this.buttons[i]!.querySelector('label')!.textContent = 'Lost';
+    });
+    for (const x of p.parts) if (!x.intact && !p.has(x.part)) this.passive.querySelector(`[data-id=${x.part}]`)?.remove();
   }
 
   /** Shake a button that was pressed while recharging, so the press is not a mystery. */
@@ -221,6 +244,7 @@ export class Hud {
       $('me-fill').style.transform = $('me-lag').style.transform = `scaleX(${v})`;
       $('me-hp').textContent = `${Math.ceil(p.hp)}`;
     });
+    this.wear(p, $('me-parts'));
     for (const r of duel.robots) if (r.index > 0) this.updateFoe(duel, r);
     c.set('low', String(p.hp / p.rig.hp < 0.3), (v) => this.root.classList.toggle('low', v === 'true'));
 

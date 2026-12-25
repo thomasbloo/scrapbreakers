@@ -49,7 +49,7 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 #clock.over { color: var(--red); }
 #clock small { display: block; font-size: 13px; line-height: 14px; text-align: center; color: var(--ivory); }
 .foe-parts { display: flex; gap: 6px; justify-content: flex-end; margin-top: 4px; }
-.foe-parts:empty { display: none; }
+.foe-parts:empty { display: none; } #me-parts { justify-content: flex-start; }
 .foe-parts div { flex: 0 1 112px; padding: 1px 6px 3px; border-radius: 3px; background: #0d0f10c0; font-size: 12px; font-weight: 700; line-height: 15px; text-align: left; }
 .foe-parts i { display: block; height: 4px; background: #7ff0e0; transform-origin: left; }
 .foe-parts .worn i { background: #ff9a4a; }
@@ -97,6 +97,7 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 .ctl.ready { background: #5b3a08d9; }
 .ctl.down { background: var(--amber); transform: scale(.95); }
 .ctl.down .icon { fill: #1a1204; } .ctl.down label { color: #1a1204; }
+.ctl.gone { background: #0d0f1066; } .ctl.gone .icon, .ctl.gone .arc, .ctl.gone .pips, .ctl.gone .aim { visibility: hidden; } .ctl.gone label { bottom: 40%; color: #ffb4a3; opacity: 1; }
 .ctl.refused { animation: refuse .22s linear; }
 @keyframes refuse { 0%, 100% { translate: 0; } 25% { translate: -5px; } 75% { translate: 5px; } }
 #primary { width: 76px; height: 76px; right: calc(26px + var(--sr)); bottom: calc(24px + var(--sb)); }

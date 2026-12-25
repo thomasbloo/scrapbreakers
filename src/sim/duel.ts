@@ -4,12 +4,12 @@ import {
 } from '../config/tuning';
 import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
 import { MOD_RULES, type ModId } from '../config/mods';
-import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
+import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, isArmed, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { makeController, steerClear, type Controller, type Target } from './ai';
 import { idleAction, idleCommand, stepDrive, type ActionInput, type Command } from './drive';
 import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from './math';
 import { MOUNT_YAW, PhysicsWorld, mountOffset, type Contact } from './physics';
-import { COMMITTED, Robot, type Chain, type RobotPart } from './robot';
+import { COMMITTED, Robot, type Chain, type RobotPart, type Wear } from './robot';
 import {
   bodyCheckDamage, clampInside, footprintGap, hitSide, insideMargin, isFlank, spikeDamage, spikesBite, wallDamage, zoneScale, type HitSide,
 } from './rules';
@@ -22,6 +22,12 @@ const CONTACT_HITS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes'
 
 /** Heat and pressure from above do not care which side is armoured. */
 const THROUGH_PLATE: ReadonlySet<WeaponId> = new Set<WeaponId>(['zone', 'press', 'fire', 'oil', 'flame']);
+
+/** Ramming with no weapon left, as a share of what real spikes would add. */
+const BRACKETS = { front: 0.25, flank: 0.9 };
+
+/** What wears down the player's own gear. Ramming and walls do not, or spikes would ruin themselves. */
+const WEARS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes', 'saw', 'cannon', 'piston', 'mine', 'arc', 'drum', 'flail', 'flame', 'barrel', 'track']);
 
 export interface HitInfo {
   /** Robot number. The player is always 0. */
@@ -72,6 +78,8 @@ export type SimEvent =
   | { type: 'oilLit'; at: Vec2 }
   | { type: 'chainCap'; root: number }
   | { type: 'overtime' }
+  /** The player has no weapon left and rams with what is there. */
+  | { type: 'unarmed' }
   | { type: 'ko'; robot: number }
   | { type: 'result'; result: DuelResult };
 
@@ -104,6 +112,8 @@ export interface DuelResult {
   finalHit: [HitInfo | null, HitInfo | null];
   /** Enemy equipment at the instant the fight was decided. Later debris cannot change it. */
   salvage: { part: PartId; intact: boolean }[];
+  /** The player's own parts that broke. */
+  lost: Fitting[];
 }
 
 export type Phase = 'countdown' | 'fight' | 'ko' | 'over';
@@ -124,6 +134,8 @@ export interface DuelOptions {
   playerHp?: number;
   /** Everything on the player's rig. Defaults to its stock gear. */
   playerFittings?: Fitting[];
+  /** The player's parts can break too. */
+  wear?: boolean;
   /** Several opponents. Replaces the single-enemy options above. */
   enemies?: EnemySpec[];
   /** Every robot for itself. Otherwise opponents work together. */
@@ -193,12 +205,12 @@ export class Duel {
     this.freeForAll = !!options.freeForAll && specs.length > 1;
     this.extraTime = CROWD.extraTime * (specs.length - 1) + (specs.some((e) => BOSSES.includes(e.id)) ? CROWD.bossTime : 0);
 
-    const make = (rig: RigDef, index: number, at: Vec2, fittings: Fitting[], breakable: boolean) => {
+    const make = (rig: RigDef, index: number, at: Vec2, fittings: Fitting[], wear: Wear) => {
       const k = this.arena.scale;
       const hull = this.physics.addHull(rig, at.x * k, at.z * k, index === 0 ? Math.PI / 2 : at.z ? headingOf(-at.x, -at.z) : -Math.PI / 2);
       // An opponent's gear must be hittable wherever it hangs.
-      for (const f of fittings) this.physics.addPart(hull, rig, f, breakable || PARTS[f.part].solid);
-      return new Robot(rig, index, index === 0 ? 0 : this.freeForAll ? index : 1, hull, fittings, breakable);
+      for (const f of fittings) this.physics.addPart(hull, rig, f, wear === 'loot' || PARTS[f.part].solid);
+      return new Robot(rig, index, index === 0 ? 0 : this.freeForAll ? index : 1, hull, fittings, wear);
     };
     const gear = options.playerFittings ?? STOCK[playerRig];
     const X = ARENA.spawnX;
@@ -207,16 +219,17 @@ export class Duel {
     ];
     const spots = spread[specs.length - 1]!;
     this.robots = [
-      make(fitRig(playerRig, gear), 0, { x: -X, z: 0 }, gear, false),
+      make(fitRig(playerRig, gear), 0, { x: -X, z: 0 }, gear, options.wear ? 'own' : 'none'),
       ...specs.map((e, i) => make({
         ...RIGS[e.id], hp: e.hp, spikes: RIGS[e.id].spikes || e.parts.some((f) => f.part === 'spikes'),
-      }, i + 1, spots[i]!, e.parts, true)),
+      }, i + 1, spots[i]!, e.parts, 'loot')),
     ];
     this.drivers = this.robots.map((r, i) => (i === 0 ? null : i === 1 && options.enemy ? options.enemy : makeController(r)));
     // Rivals start on each other, so a free-for-all is not a gang.
     this.focus = this.robots.map((_, i) => ({ on: this.freeForAll && i > 0 ? (i % specs.length) + 1 : 0, age: 0 }));
     this.zoneHit = this.robots.map(() => 0);
     if (options.playerHp !== undefined) this.player.hp = Math.min(options.playerHp, this.player.rig.hp);
+    if (options.wear) this.improvise();
     if (this.countdown <= 0) this.phase = 'fight';
     else this.events.push({ type: 'count', value: Math.ceil(this.countdown) });
   }
@@ -406,7 +419,7 @@ export class Duel {
     const inputs: ActionInput[] = [cmd, cmd.second ?? idleAction()];
     r.handbrake = r.actions.some((a, i) => a.kind === 'handbrake' && inputs[i]?.hold);
     r.actions.forEach((a, i) => {
-      if (a.part && inputs[i]) this.operate(r, a.part, inputs[i]);
+      if (a.part?.intact && inputs[i]) this.operate(r, a.part, inputs[i]);
     });
     cmd.hold = r.handbrake;
   }
@@ -1178,6 +1191,7 @@ export class Duel {
     }
     this.events.push({ type: 'hit', hit });
     if (extra.part) this.checkPart(target, extra.part, source);
+    if (target.index === 0) for (const p of target.parts) this.checkPart(target, p, source);
     if (weapon === 'wall' && target.index > 0 && target.dead && this.mods.has('flywheel') && !target.fallen) {
       this.player.boostCooldown = 0;
       this.events.push({ type: 'mod', mod: 'flywheel', at: { ...this.player.pos } });
@@ -1209,7 +1223,17 @@ export class Duel {
     const at = this.partPosition(target, part);
     this.physics.removePart(target.hull, part.mount);
     target.rig = strip(target.rig, part.part);
+    if (part.part === 'flail') target.whirl = null;
     this.events.push({ type: 'partBroken', robot: target.index, part: part.part, mount: part.mount, at });
+    if (target.index === 0) this.improvise();
+  }
+
+  /** With no weapon left, bent brackets have to do: they bite like spikes when you ram. */
+  private improvise(): void {
+    const me = this.player;
+    if (me.rig.spikes || isArmed(me.parts.filter((p) => p.intact))) return;
+    me.rig = { ...me.rig, spikes: true, spikeScale: BRACKETS };
+    this.events.push({ type: 'unarmed' });
   }
 
   partPosition(r: Robot, f: Fitting): Vec2 {
@@ -1225,8 +1249,9 @@ export class Duel {
     part: RobotPart | null = null, chain: Chain = { root: 0, via: [] },
   ): HitInfo {
     const side = hitSide(target.pos, target.heading, point);
+    if (target.index === 0) part = this.wearDown(target, side, weapon, amount);
     const struck = part && Number.isFinite(part.durability) ? { id: part.part, damage: amount } : null;
-    if (part && struck) {
+    if (part && struck && target.index !== 0) {
       part.durability -= amount;
       amount *= PART_RULES.passThrough;
     }
@@ -1251,6 +1276,20 @@ export class Duel {
     target.hurtAt = this.time;
     this.lastHit = hit;
     return hit;
+  }
+
+  /** The player's own gear takes the hit along with the hull. Returns the part that was struck squarely. */
+  private wearDown(me: Robot, side: HitSide, weapon: WeaponId, amount: number): RobotPart | null {
+    const roof = me.partAt('roof');
+    if (weapon === 'press') {
+      if (roof) roof.durability -= amount;
+      return roof;
+    }
+    if (!WEARS.has(weapon)) return null;
+    const part = me.partAt(side);
+    if (part) part.durability -= amount;
+    else if (roof) roof.durability -= amount * PART_RULES.roofShare;
+    return part;
   }
 
   /** Runs once per step after all damage, so mutual destruction is a draw. */
@@ -1295,6 +1334,7 @@ export class Duel {
       share: [this.player.hp / this.player.rig.hp, this.bestShare()],
       taken: this.taken, bestImpact: this.bestImpact, finalHit: this.finalHit,
       salvage: this.wreckage(others),
+      lost: this.player.parts.filter((p) => !p.intact).map(({ part, mount }) => ({ part, mount })),
     };
   }
 

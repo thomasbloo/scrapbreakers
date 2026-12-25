@@ -1,4 +1,4 @@
-import { PARTS, PART_RULES, actionsOf, type Fitting, type Mount, type PartId } from '../config/parts';
+import { PARTS, PART_RULES, actionsOf, ownDurability, type Fitting, type Mount, type PartId } from '../config/parts';
 import { CANNON, type PrimaryKind, type RigDef } from '../config/tuning';
 import type { Vec2 } from './math';
 import type { HullBody } from './physics';
@@ -13,8 +13,9 @@ export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([
 ]);
 
 export interface RobotPart extends Fitting {
-  /** Remaining durability. Infinite for player gear, which cannot break yet. */
+  /** Remaining durability, and what it started with. Infinite for gear that cannot break. */
   durability: number;
+  full: number;
   intact: boolean;
   /** Seconds until it can act again: a saw's next bite, a blade's next sweep, a gun's next shot. */
   cooldown: number;
@@ -45,6 +46,12 @@ export interface Chain { root: number; via: string[] }
 
 /** One action button. The brake has no part behind it. */
 export interface Action { kind: PrimaryKind; part: RobotPart | null }
+
+/** Whose rules a robot's gear follows: never breaks, yours, or an opponent's. */
+export type Wear = 'none' | 'own' | 'loot';
+
+const toughness = (part: PartId, wear: Wear): number =>
+  (wear === 'none' ? Infinity : wear === 'own' ? ownDurability(part) : PARTS[part].durability ?? PART_RULES.durability);
 
 export class Robot {
   readonly parts: RobotPart[];
@@ -108,10 +115,10 @@ export class Robot {
   intake: { on: boolean; half: number } | null = null;
 
   constructor(
-    public rig: RigDef, readonly index: number, readonly team: number, readonly hull: HullBody, fittings: Fitting[] = [], breakable = false,
+    public rig: RigDef, readonly index: number, readonly team: number, readonly hull: HullBody, fittings: Fitting[] = [], wear: Wear = 'none',
   ) {
     this.parts = fittings.map((f) => ({
-      part: f.part, mount: f.mount, durability: breakable ? PARTS[f.part].durability ?? PART_RULES.durability : Infinity, intact: true,
+      part: f.part, mount: f.mount, durability: toughness(f.part, wear), full: toughness(f.part, wear), intact: true,
       cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, struck: [],
       turret: hull.heading, ammo: CANNON.magazine, reload: 0, aiming: false, charge: 0, held: false, heat: 0,
     }));

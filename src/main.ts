@@ -374,10 +374,11 @@ class App {
       const e = run.encounter;
       Object.assign(options, {
         enemies: specsFor(e, fight), freeForAll: e.freeForAll, arena: e.arena, mods, attackers: fight >= RUN.pairsFrom ? 2 : 1,
-        playerHp: run.loadout.hp, playerFittings: run.loadout.fittings,
+        playerHp: run.loadout.hp, playerFittings: run.loadout.fittings, wear: fight >= RUN.wearFrom,
       } satisfies DuelOptions);
     } else {
       Object.assign(options, this.setup.options);
+      options.wear = !!options.enemies;
       if (this.testing) options.playerFittings = this.builds[this.rig];
     }
     this.duel = new Duel(this.rig, options);
@@ -386,7 +387,8 @@ class App {
     const { arena } = this.duel;
     const round = !run ? '' : run.state.fight === RUN.boss ? 'Boss' : `Fight ${run.state.fight}`;
     const tip = arena.id !== 'yard' ? `${arena.name}. ${arena.hazard}.` : run ? 'Outlined parts can break. Any you spare are yours to take.' : '';
-    this.hud.start(this.duel, round, tip);
+    const warned = run?.state.fight === RUN.wearFrom ? `From here on your own parts can be knocked off too. ${arena.hazard}.` : tip;
+    this.hud.start(this.duel, round, warned);
     const [first, second] = this.duel.player.actions;
     this.input.touch.setKinds(first?.kind ?? 'none', second?.kind ?? 'none');
     $('quit').textContent = run ? (this.storage.lasting ? 'Save and quit' : 'Back to menu') : 'Change fight';
@@ -449,7 +451,7 @@ class App {
     this.input.clear();
     const run = this.run;
     if (run) {
-      run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage });
+      run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost });
       if (run.phase !== 'lost') {
         this.showPhase();
         return;

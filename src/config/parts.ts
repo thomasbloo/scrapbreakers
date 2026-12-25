@@ -123,6 +123,10 @@ export const PART_RULES = {
   durability: 75,
   /** Share of a component hit that still reaches the hull. */
   passThrough: 0.5,
+  /** Your own gear. It shelters nothing: the hull takes the full hit as well. */
+  ownDurability: 32,
+  /** With nothing bolted to the side that was hit, this much of it shakes the roof. */
+  roofShare: 0.75,
   powerCapacity: 8,
   maxActions: 2,
   maxSpares: 3,
@@ -136,6 +140,9 @@ export const PART_RULES = {
  * second while cutting. Boosting or simply driving off tears free.
  */
 export const SAW = { damage: 4, interval: 0.2, reach: 0.17, grip: 9, breakSpeed: 7 };
+
+/** How much a part on the player's rig can take in one fight. Plates and spikes are there to be hit. */
+export const ownDurability = (part: PartId): number => PART_RULES.ownDurability * (part === 'plate' ? 2.5 : part === 'spikes' ? 1.4 : 1);
 
 /** A piece of equipment on a mount. */
 export interface Fitting { part: PartId; mount: Mount }
@@ -175,6 +182,10 @@ export function actionsOf(rig: RigDef, fittings: Fitting[]): { kind: PrimaryKind
   }
   return out;
 }
+
+/** Whether anything on board can hurt an opponent. */
+export const isArmed = (fittings: Fitting[]): boolean =>
+  fittings.some((f) => f.part !== 'magnet' && (!!PARTS[f.part].action || ['spikes', 'saw', 'mines'].includes(f.part)));
 
 export const resale = (part: PartId): number => Math.floor(PARTS[part].price * PART_RULES.resale);
 

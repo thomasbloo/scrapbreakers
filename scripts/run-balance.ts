@@ -172,13 +172,17 @@ if (each) {
     const reached: number[] = [];
     const scrap: number[] = [];
     const secs: number[] = [];
+    let fought = 0;
+    let lostParts = 0;
     for (let seed = 1; seed <= N; seed++) {
       const run = Run.start(rig, seed * 977);
       for (let guard = 0; guard < 200 && !run.over && run.state.wins < 12; guard++) {
         const s = run.state;
         if (s.phase === 'fight') {
-          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods });
-          run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage });
+          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods, wear: s.fight >= RUN.wearFrom });
+          fought += 1;
+          lostParts += r.lost.length;
+          run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost });
         } else if (s.phase === 'salvage') {
           run.choose(run.recommend());
           run.proceed();
@@ -186,6 +190,7 @@ if (each) {
         else if (s.phase === 'mods') run.takeMod(s.modOffers[0]!);
         else if (s.phase === 'shop') {
           scrap.push(s.loadout.scrap);
+          while (run.mendPart());
           while (run.loadout.hp < run.maxHp * 0.8 && run.repair());
           for (let i = 0; i < 3; i++) if (run.state.shop!.parts[i]) run.buyPart(i, run.bestSpot(run.state.shop!.parts[i]!));
           run.proceed();
@@ -198,6 +203,6 @@ if (each) {
       secs.push(run.state.time);
     }
     const past = (n: number) => `${Math.round((reached.filter((w) => w >= n).length / N) * 100)}%`.padStart(5);
-    console.log(rig.padEnd(11), name.padEnd(10), 'won at least', [1, 2, 3, 4, 5, 6, 9, 12].map((n) => `${n}:${past(n)}`).join(' '), ` fighting ${med(secs)} s`, ` scrap at shops ${med(scrap)}`);
+    console.log(rig.padEnd(11), name.padEnd(10), 'won at least', [1, 2, 3, 4, 5, 6, 9, 12].map((n) => `${n}:${past(n)}`).join(' '), ` fighting ${med(secs)} s`, ` scrap at shops ${med(scrap)}`, ` own parts lost per fight ${(lostParts / fought).toFixed(2)}`);
   }
 }

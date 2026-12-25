@@ -111,7 +111,7 @@ describe('route', () => {
 
 describe('payouts', () => {
   it('starts on stock gear with ten scrap', () => {
-    for (const rig of PLAYER_RIGS) expect(fresh(rig).loadout).toEqual({ hp: RIGS[rig].hp, fittings: STOCK[rig], spares: [], scrap: 10 });
+    for (const rig of PLAYER_RIGS) expect(fresh(rig).loadout).toEqual({ hp: RIGS[rig].hp, fittings: STOCK[rig], spares: [], broken: [], scrap: 10 });
   });
 
   it('pays standard, elite and boss fights 20, 35 and 50, each exactly once', () => {

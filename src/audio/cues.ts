@@ -40,7 +40,11 @@ export class Cues {
         case 'start': say('go'); break;
         case 'overtime': say('overtime'); feel(60, 60, 60); break;
         case 'hit': this.hit(e.hit, say, feel); break;
-        case 'partBroken': say('snap', e.at); feel(35, 30, 35); break;
+        case 'partBroken':
+          say('snap', e.at);
+          if (e.robot === 0) say('wreck', e.at, 0.3);
+          feel(35, 30, e.robot === 0 ? 90 : 35);
+          break;
         case 'thud': if (e.speed > 3) say('thump', e.point, e.speed / 16); break;
         case 'slash': say('slash', of(e.robot)); break;
         case 'shot': say('shot', e.from, e.aimed ? 0.6 : 0.2); break;

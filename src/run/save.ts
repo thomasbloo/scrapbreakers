@@ -26,10 +26,11 @@ function sound(s: RunState): boolean {
   return s.version === 1 && Number.isInteger(s.seed) && Number.isInteger(s.fight) && s.fight > 0
     && PLAYER_RIGS.includes(s.rig) && phases.includes(s.phase)
     && Number.isFinite(l.hp) && l.hp > 0 && l.hp <= RIGS[s.rig].hp && Number.isFinite(l.scrap)
+    && (l.broken === undefined || l.broken.every((f) => isPart(f.part) && MOUNTS.includes(f.mount)))
     && l.spares.every(isPart) && l.fittings.every((f) => isPart(f.part) && MOUNTS.includes(f.mount))
     && s.mods.every((m) => MOD_IDS.includes(m)) && s.modOffers.every((m) => MOD_IDS.includes(m))
     && !!s.options[s.picked] && s.options.every((e) => ARENA_IDS.includes(e.arena) && e.foes.length > 0 && e.foes.every((f) => f.id in RIGS && f.parts.every((p) => isPart(p.part))))
-    && s.offers.every((o) => o.kind !== 'part' || isPart(o.part))
+    && s.offers.every((o) => (o.kind !== 'part' && o.kind !== 'mend') || isPart(o.part))
     && (s.trail === undefined || Array.isArray(s.trail))
     && (s.phase !== 'shop' || (!!s.shop && s.shop.parts.every((p) => p === null || isPart(p))));
 }

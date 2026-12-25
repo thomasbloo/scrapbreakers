@@ -14,6 +14,10 @@ export const RUN = {
   basicRepair: 0.25,
   shopRepair: 0.25,
   repairPrice: 15,
+  /** Your own parts can break from this fight on. The first one is for learning to drive. */
+  wearFrom: 2,
+  /** Putting one broken part back in order. */
+  mendPrice: 10,
   reroll: [5, 10, 15],
   shopParts: 3,
   modChoices: 3,
