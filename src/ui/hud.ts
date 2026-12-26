@@ -12,7 +12,7 @@ export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.g
 
 export const WEAPON_NAMES: Record<WeaponId, string> = {
   blade: 'Blade', spikes: 'Front spikes', saw: 'Saw', cannon: 'Cannon', piston: 'Shove piston', mine: 'Mine', arc: 'Electric arc', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
-  drum: 'Crushing drum', rebound: 'Rebound', press: 'Press', fire: 'Fire vent', barrel: 'Barrel blast', flame: 'Flame jet', flail: 'Flail', oil: 'Burning oil', track: 'Floor saw',
+  drum: 'Crushing drum', rebound: 'Rebound', press: 'Press', fire: 'Fire vent', barrel: 'Barrel blast', flame: 'Flame jet', flail: 'Flail', oil: 'Burning oil', track: 'Floor saw', load: 'Swinging container',
 };
 
 const ICONS: Record<string, string> = {
@@ -236,7 +236,7 @@ export class Hud {
     // A scrape right after a big hit must not hide what really hurt.
     if (h.target === 0 && (h.damage >= this.noteDamage || this.noteLeft < 0.9)) {
       this.noteDamage = h.damage;
-      const where = ['zone', 'press', 'fire', 'barrel', 'oil', 'track'].includes(h.weapon) ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
+      const where = ['zone', 'press', 'fire', 'barrel', 'oil', 'track', 'load'].includes(h.weapon) ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
       $('me-note').textContent = `−${Math.round(h.damage)} ${WEAPON_NAMES[h.weapon]}${where}`;
       this.noteLeft = 1.8;
     }

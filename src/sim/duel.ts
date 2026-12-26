@@ -3,7 +3,7 @@ import {
   ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, YOUR_RAM, CANNON, DRIVE, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
   type PlayerRigId, type RigDef,
 } from '../config/tuning';
-import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, SWITCH, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ZonePhase, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
+import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, SWITCH, VENT, inRect, rectGap, sawAt, trackRules, zoneState, type ZonePhase, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
 import { MOD_RULES, type ModId } from '../config/mods';
 import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, hasMainWeapon, isOutside, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { TUNE, TUNINGS, UNTUNED, type Tune } from '../config/upgrades';
@@ -20,7 +20,7 @@ import {
 } from './rules';
 
 export type WeaponId = 'blade' | 'spikes' | 'saw' | 'cannon' | 'piston' | 'mine' | 'arc' | 'body' | 'wall' | 'zone'
-  | 'drum' | 'rebound' | 'press' | 'fire' | 'barrel' | 'flame' | 'flail' | 'oil' | 'track';
+  | 'drum' | 'rebound' | 'press' | 'fire' | 'barrel' | 'flame' | 'flail' | 'oil' | 'track' | 'load';
 
 /** Hits by touch, which are what charges an arc coil. The arc itself is not one, so it can never feed itself. */
 const CONTACT_HITS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes', 'saw', 'piston', 'body', 'flail']);
@@ -32,7 +32,7 @@ const THROUGH_PLATE: ReadonlySet<WeaponId> = new Set<WeaponId>(['zone', 'press',
 const BRACKETS = { front: 0.25, flank: 0.9 };
 
 /** What wears down the player's own gear. Ramming and walls do not, or spikes would ruin themselves. */
-const WEARS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes', 'saw', 'cannon', 'piston', 'mine', 'arc', 'drum', 'flail', 'flame', 'barrel', 'track']);
+const WEARS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes', 'saw', 'cannon', 'piston', 'mine', 'arc', 'drum', 'flail', 'flame', 'barrel', 'track', 'load']);
 
 export interface HitInfo {
   /** Robot number. The player is always 0. */
@@ -397,7 +397,7 @@ export class Duel {
     const before: Vec2[] = this.robots.map(() => ({ x: 0, z: 0 }));
     for (const r of playing) {
       const v = stepDrive({ ...r, vx: r.vel.x, vz: r.vel.z, boosting: r.boosting, slip: r.slip }, commands[r.index]!, r.rig, dt);
-      r.slip = this.arena.slicks.some((s) => inRect(s, r.pos.x, r.pos.z));
+      r.slip = this.icy(r.pos);
       const belt = this.arena.belts.find((b) => inRect(b, r.pos.x, r.pos.z));
       r.carry = belt ? { x: belt.vx, z: belt.vz } : { x: 0, z: 0 };
       const world = { x: v.vx + r.carry.x, z: v.vz + r.carry.z };
@@ -1240,6 +1240,10 @@ export class Duel {
     });
   }
 
+  private icy(at: Vec2): boolean {
+    return this.arena.slicks.some((s) => inRect(s, at.x, at.z)) || this.arena.ice.some((s) => inRect(s, at.x, at.z));
+  }
+
   private stepSlicks(playing: Robot[], live: boolean, dt: number): void {
     this.slicks.forEach((s, i) => {
       if (s.rest > 0) s.rest = Math.max(0, s.rest - dt);
@@ -1262,17 +1266,18 @@ export class Duel {
   private stepTracks(playing: Robot[]): void {
     for (const t of this.arena.tracks) {
       const saw = sawAt(t, this.time);
+      const rules = trackRules(t);
       for (const r of playing) {
-        if (r.dead || r.sawn > 0 || footprintGap(saw, r.pos, r.heading, r.rig.half) > TRACK.radius) continue;
-        r.sawn = TRACK.cooldown;
+        if (r.dead || r.sawn > 0 || footprintGap(saw, r.pos, r.heading, r.rig.half) > rules.radius) continue;
+        r.sawn = rules.cooldown;
         // Thrown to the side it stands on, and carried a little the way the saw runs.
         const x = Math.sign(r.pos.x - t.x) || 1;
         const l = Math.hypot(1, 0.5);
         const dir = { x: x / l, z: (Math.sign(saw.vz) * 0.5) / l };
-        this.damage(r, null, 'track', TRACK.damage, { x: saw.x + x * TRACK.radius * 0.8, z: saw.z }, dir, 0);
-        this.pushRobot(r, dir, TRACK.push * clamp(10 / r.rig.mass, 0.6, 1.3));
+        this.damage(r, null, t.load ? 'load' : 'track', rules.damage, { x: saw.x + x * rules.radius * 0.8, z: saw.z }, dir, 0);
+        this.pushRobot(r, dir, rules.push * clamp(10 / r.rig.mass, 0.6, 1.3));
         r.boostLeft = 0;
-        r.stagger = Math.max(r.stagger, TRACK.stagger);
+        r.stagger = Math.max(r.stagger, rules.stagger);
         r.lastImpactAt = this.time;
       }
     }

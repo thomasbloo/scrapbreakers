@@ -45,7 +45,7 @@ export const makeRematch = (r: Rival, how: WeaponId, habit = 0): Rival =>
   ({ id: r.id, parts: [...ENEMY_LOADOUTS[r.id][0]!], stolen: [], wins: 0, scar: how, habit: habit * MIND.remembers });
 
 const RANGED: WeaponId[] = ['cannon', 'mine', 'arc'];
-const PLACE: WeaponId[] = ['wall', 'press', 'fire', 'barrel', 'oil', 'track', 'zone', 'rebound'];
+const PLACE: WeaponId[] = ['wall', 'press', 'fire', 'barrel', 'oil', 'track', 'load', 'zone', 'rebound'];
 
 /** The lesson it drew: rush a gunner, cover up against anything close, and stop rushing after a wall did it. */
 export const lesson = (how: WeaponId): Temper => (RANGED.includes(how) ? 'hasty' : PLACE.includes(how) ? 'patient' : 'wary');

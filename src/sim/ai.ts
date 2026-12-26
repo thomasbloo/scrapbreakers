@@ -1,4 +1,4 @@
-import { TRACK, inRect, sawAt } from '../config/arenas';
+import { inRect, sawAt, trackRules } from '../config/arenas';
 import { PARTS } from '../config/parts';
 import { MIND } from '../config/tempers';
 import {
@@ -62,7 +62,7 @@ export function steerClear(duel: Duel, self: Robot, cmd: Command, dt: number): v
   };
   for (const t of duel.arena.tracks) {
     // Step off the line before the saw arrives, to whichever side is nearer.
-    const near = [0.15, 0.45, 0.75].some((s) => Math.hypot(sawAt(t, duel.time + s).x - pos.x, sawAt(t, duel.time + s).z - pos.z) < TRACK.radius + self.rig.half.z + 0.15);
+    const near = [0.15, 0.45, 0.75].some((s) => Math.hypot(sawAt(t, duel.time + s).x - pos.x, sawAt(t, duel.time + s).z - pos.z) < trackRules(t).radius + self.rig.half.z + 0.15);
     if (near) {
       leave({ x: Math.sign(pos.x - t.x) || 1, z: 0 });
       return;
@@ -130,7 +130,7 @@ export function steerClear(duel: Duel, self: Robot, cmd: Command, dt: number): v
   const wide = self.rig.half.x + 0.5;
   if (!routed && !cmd.goal) for (const b of duel.arena.blocks) dodge(b, Math.max(b.hx, b.hz) + wide);
   for (const b of duel.barrels) if (!b.gone) dodge(b, 0.45 + wide);
-  for (const t of duel.arena.tracks) dodge(sawAt(t, duel.time + 0.35), TRACK.radius + wide + 0.2);
+  for (const t of duel.arena.tracks) dodge(sawAt(t, duel.time + 0.35), trackRules(t).radius + wide + 0.2);
   for (const r of duel.robots) if (r !== self && r.team === self.team && !r.out && !r.dead) dodge(r.pos, 2.3);
   const l = Math.hypot(x, z) || 1;
   cmd.move = { x: (x / l) * mag, z: (z / l) * mag };

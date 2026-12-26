@@ -7,7 +7,7 @@ export interface Heard extends Cue { sound: SoundId }
 export interface Report { sounds: Heard[]; /** Milliseconds on, off, on... Empty for nothing. */ buzz: number[] }
 
 const HIT: Partial<Record<WeaponId, SoundId>> = {
-  blade: 'clang', spikes: 'clang', saw: 'grind', drum: 'grind', cannon: 'ping', body: 'thump', wall: 'thump', rebound: 'clang', press: 'clang', fire: 'burn', oil: 'burn', flail: 'clang', track: 'grind',
+  blade: 'clang', spikes: 'clang', saw: 'grind', drum: 'grind', cannon: 'ping', body: 'thump', wall: 'thump', rebound: 'clang', press: 'clang', fire: 'burn', oil: 'burn', flail: 'clang', track: 'grind', load: 'slam',
 };
 
 /** Said the moment an opponent starts to mean it, whether or not it is on screen. */

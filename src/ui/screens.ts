@@ -130,7 +130,7 @@ export function fillResult(r: DuelResult | null, duel: Duel | null, run: { state
     const loser = r.winner === 0 ? `the ${duel.robots[last.target]!.rig.name}` : 'you';
     const killer = last.source === null ? '' : last.source === 0 ? 'your' : `the ${duel.robots[last.source]!.rig.name}'s`;
     if (last.weapon === 'zone') why = `The closing ring finished ${loser} off.`;
-    else if (last.weapon === 'press' || last.weapon === 'fire' || last.weapon === 'barrel') why = `A ${weapon} finished ${loser} off for ${amount}.`;
+    else if (last.weapon === 'press' || last.weapon === 'fire' || last.weapon === 'barrel' || last.weapon === 'track' || last.weapon === 'load') why = `A ${weapon} finished ${loser} off for ${amount}.`;
     else if (last.weapon === 'wall') why = `${loser[0]!.toUpperCase()}${loser.slice(1)} hit the wall for the last ${amount} damage.`;
     else why = `Final hit: ${killer} ${weapon}, ${side}, for ${amount}.`;
   } else why = '';

@@ -25,6 +25,13 @@ const GROUP_DISTANCE = 20;
 const INTRO_DISTANCE = 24;
 const PITCH = CAMERA_PITCH * DEG;
 
+const MOODS = {
+  day: { sky: 0xe4eef5, ground: 0x5b5145, soft: 1.7, sun: 0xffe9c8, hard: 2.9, haze: 0x15191c },
+  warm: { sky: 0xffdcc0, ground: 0x6b3a22, soft: 1.55, sun: 0xffc48a, hard: 3, haze: 0x1f1411 },
+  cold: { sky: 0xd8efff, ground: 0x53687a, soft: 1.95, sun: 0xeaf4ff, hard: 2.7, haze: 0x1b2a36 },
+  night: { sky: 0x9fb4e8, ground: 0x4a3550, soft: 1.35, sun: 0xfff0d8, hard: 3.3, haze: 0x0c0d18 },
+} as const;
+
 interface Actor {
   model: RobotModel;
   shadow: THREE.Mesh;
@@ -63,6 +70,7 @@ export class View {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 90);
   private sun: THREE.DirectionalLight;
+  private sky = new THREE.HemisphereLight(0xe4eef5, 0x5b5145, 1.7);
   private arena: Arena;
   private actors: Actor[] = [];
   private showcase: RobotModel | null = null;
@@ -104,7 +112,7 @@ export class View {
     this.scene.background = new THREE.Color(0x15191c);
     this.scene.fog = new THREE.Fog(0x15191c, 28, 52);
 
-    this.scene.add(new THREE.HemisphereLight(0xe4eef5, 0x5b5145, 1.7));
+    this.scene.add(this.sky);
     this.sun = new THREE.DirectionalLight(0xffe9c8, 2.9);
     this.sun.shadow.mapSize.set(1024, 1024);
     const s = this.sun.shadow.camera;
@@ -134,6 +142,18 @@ export class View {
     }
     this.layout = next;
     if (next) this.scene.add(next.group);
+  }
+
+  /** Each kind of place has its own light and haze. */
+  private setMood(mood: keyof typeof MOODS): void {
+    const m = MOODS[mood];
+    this.sky.color.setHex(m.sky);
+    this.sky.groundColor.setHex(m.ground);
+    this.sky.intensity = m.soft;
+    this.sun.color.setHex(m.sun);
+    this.sun.intensity = m.hard;
+    (this.scene.background as THREE.Color).setHex(m.haze);
+    this.scene.fog!.color.setHex(m.haze);
   }
 
   setLowQuality(low: boolean): void {
@@ -192,6 +212,7 @@ export class View {
     this.dropActors();
     this.dropShowcase();
     this.setLayout(null);
+    this.setMood('day');
     this.effects.clear();
     this.showcase = buildRobot(id, fittings, STOCK[id].map((f) => f.part), [], this.tune);
     this.showcase.root.rotation.y = yaw;
@@ -219,6 +240,7 @@ export class View {
     this.focus = { x: 0, z: 0 };
     this.look = { x: 0, z: 0 };
     this.distance = INTRO_DISTANCE;
+    this.setMood(duel.arena.mood);
     this.setLayout(duel.arena.id === 'yard' ? null : buildLayout(duel.arena, this.arena.nearWall));
     for (const o of this.overlays()) o.mesh.visible = false;
     const crowded = duel.robots.length > 2;

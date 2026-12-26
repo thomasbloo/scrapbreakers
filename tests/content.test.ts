@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { ARENAS, OIL, TRACK, inRect, sawAt } from '../src/config/arenas';
+import { ARENAS, LOAD, OIL, TRACK, inRect, sawAt, trackRules } from '../src/config/arenas';
 import { ENEMY_LOADOUTS, type Fitting } from '../src/config/parts';
 import { BOSS_CHASE, CANNON, CYCLONE_AI, FLAIL, FLAME, REPAIR, RIGS, SIM, type EnemyId, type PlayerRigId } from '../src/config/tuning';
 import { idleCommand } from '../src/sim/drive';
@@ -262,15 +262,36 @@ describe('refinery and sawmill', () => {
     expect(n).toBeLessThanOrEqual(6);
   });
 
+  it('ice takes the grip away but never burns, and a swinging container throws whoever it meets', () => {
+    const slide = (id: 'harbour' | 'yard') => {
+      const duel = arena('gladiator', [spec('rammer')], { arena: id });
+      place(duel, 1, 9, 6, WEST);
+      place(duel, 0, -1, 0, EAST);
+      shove(duel, 0, 0, 5);
+      run(duel, 0.35);
+      return duel.player.pos.z;
+    };
+    expect(slide('harbour')).toBeGreaterThan(slide('yard') + 0.3);
+    const duel = arena('gladiator', [spec('rammer')], { arena: 'harbour' });
+    const t = ARENAS.harbour.tracks[0]!;
+    place(duel, 1, 9, 0, WEST);
+    place(duel, 0, t.x + 0.2, 0, EAST);
+    const h = hits(run(duel, LOAD.period / 2, () => ({})), { weapon: 'load', target: 0 });
+    expect(h).toHaveLength(1);
+    expect(h[0]).toMatchObject({ damage: LOAD.damage, source: null });
+    expect(duel.player.pos.x).toBeGreaterThan(t.x + LOAD.radius);
+  });
+
   it('saws stay inside the walls and starting places stay clear of every hazard', () => {
     for (const a of Object.values(ARENAS)) {
       for (const t of a.tracks) {
-        for (let s = 0; s < TRACK.period; s += 0.1) expect(Math.abs(sawAt(t, s).z)).toBeLessThanOrEqual(7.61);
+        for (let s = 0; s < trackRules(t).period; s += 0.1) expect(Math.abs(sawAt(t, s).z)).toBeLessThanOrEqual(7.61);
       }
       for (const x of [-7, 7, 6.5, 8.8]) {
         for (const z of [0, 4.2, -4.2]) {
           if (x < 0 && z) continue;
-          expect(a.tracks.every((t) => Math.abs(t.x - x) > TRACK.radius + 1.5)).toBe(true);
+          expect(a.tracks.every((t) => Math.abs(t.x - x) > trackRules(t).radius + 1.5)).toBe(true);
+          expect(a.ice.every((s) => !inRect(s, x, z))).toBe(true);
           expect(a.slicks.every((s) => !inRect(s, x, z))).toBe(true);
         }
       }
@@ -279,7 +300,7 @@ describe('refinery and sawmill', () => {
 
   // Committed to an attack, they may still cross a slot: that is the opening the arena offers.
   it('opponents mostly keep out of the saws and the fire', () => {
-    for (const id of ['refinery', 'sawmill'] as const) {
+    for (const id of ['refinery', 'sawmill', 'harbour', 'grand'] as const) {
       const duel = new Duel('gladiator', { countdown: 0, enemyRig: 'sidewinder', arena: id, seed: 4 });
       for (let i = 0; i < 60 * 40 && duel.phase === 'fight'; i++) {
         duel.step(idleCommand());
@@ -287,6 +308,8 @@ describe('refinery and sawmill', () => {
       }
       expect(duel.taken[1].track?.hits ?? 0).toBeLessThan(8);
       expect(duel.taken[1].oil?.hits ?? 0).toBeLessThan(8);
+      expect(duel.taken[1].load?.hits ?? 0).toBeLessThan(8);
+      expect(duel.taken[1].fire?.hits ?? 0).toBeLessThan(12);
     }
   });
 });
