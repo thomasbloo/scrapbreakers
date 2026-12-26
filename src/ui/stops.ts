@@ -6,6 +6,7 @@ import { encounterName, gearOf, type Encounter } from '../run/encounters';
 import type { Plan } from '../run/garage';
 import type { Run } from '../run/run';
 import { $ } from './hud';
+import { stolenParts } from '../run/rival';
 import { drawMap } from './map';
 import { MOUNT_NAMES, controlsLine, mountChips, statRows } from './stats';
 
@@ -84,14 +85,16 @@ export class StopScreen {
     $('stop-title').textContent = fight === RUN.boss ? 'Boss fight' : `Fight ${fight}${fight <= RUN.boss ? ` of ${RUN.boss}` : ''}`;
     $('stop-sub').textContent = forks ? 'Pick your next fight.' : fight === RUN.boss ? 'This is what you built it for.' : 'Only one way on.';
     options.forEach((e, i) => {
-      this.card(String(i), encounterName(e), [TIER[e.tier], e.freeForAll ? 'Three-way' : ''].filter(Boolean).join(', '),
+      this.card(String(i), encounterName(e), [TIER[e.tier], e.foes[0]!.stolen ? 'Settle it' : '', e.freeForAll ? 'Three-way' : ''].filter(Boolean).join(', '),
         this.briefing(e), i === picked, () => {
           r.pick(i);
           this.render();
         });
     });
     const e = r.encounter;
-    $('stop-note').textContent = e.freeForAll ? 'They fight each other as well as you.'
+    const mine = stolenParts(e.foes[0]!).map((p) => PARTS[p].name.toLowerCase());
+    $('stop-note').textContent = mine.length ? `It ended your last run and wears your ${mine.join(' and ')}. Win to take ${mine.length > 1 ? 'one' : 'it'} back.`
+      : e.freeForAll ? 'They fight each other as well as you.'
       : e.foes.some((f) => f.id === 'welder') ? INTRO.welder
       : e.foes.length === 1 ? INTRO[e.foes[0]!.id]
       : fight >= RUN.pairsFrom ? 'They work together, two attacking at once.' : 'They work together, but attack one at a time.';

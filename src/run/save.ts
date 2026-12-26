@@ -4,6 +4,7 @@ import { MOD_IDS } from '../config/mods';
 import { PARTS, SLOTS, type PartId } from '../config/parts';
 import { RUN } from '../config/run';
 import { PLAYER_RIGS, RIGS, type PlayerRigId } from '../config/tuning';
+import type { Rival } from './rival';
 import type { RunState } from './run';
 
 /** The parts of browser storage this needs, so tests can hand in their own. */
@@ -15,6 +16,8 @@ export interface Record {
   discovered: PartId[];
   /** Bosses beaten that count: each one opens the next level. */
   level: number;
+  /** Whoever ended the last run, until it is beaten. */
+  rival: Rival | null;
 }
 
 const RUN_KEY = 'scrapbreakers.run';
@@ -29,6 +32,9 @@ export const beats = (a: Score, b: Score | null): boolean => {
 
 const isPart = (p: unknown): p is PartId => typeof p === 'string' && p in PARTS;
 
+const soundRival = (r: Rival | null | undefined): r is Rival => !!r && r.id in RIGS && Array.isArray(r.stolen) && r.stolen.every((m) => SLOTS.includes(m))
+  && Array.isArray(r.parts) && r.parts.every((f) => isPart(f.part) && SLOTS.includes(f.mount)) && Number.isInteger(r.wins);
+
 /** A save from an older build, or a damaged one, must never break the menu. */
 function sound(s: RunState): boolean {
   const phases = ['route', 'fight', 'salvage', 'crown', 'mods', 'shop'];
@@ -42,6 +48,7 @@ function sound(s: RunState): boolean {
     && !!s.options[s.picked] && s.options.every((e) => ARENA_IDS.includes(e.arena) && e.foes.length > 0 && e.foes.every((f) => f.id in RIGS && f.parts.every((p) => isPart(p.part))))
     && s.offers.every((o) => (o.kind !== 'part' && o.kind !== 'mend') || isPart(o.part))
     && (s.level === undefined || (Number.isInteger(s.level) && s.level >= 0 && s.level <= TOP_LEVEL))
+    && (!s.rival || soundRival(s.rival))
     && (s.trail === undefined || Array.isArray(s.trail))
     && (s.phase !== 'shop' || (!!s.shop && s.shop.parts.every((p) => p === null || isPart(p))));
 }
@@ -90,7 +97,7 @@ export class SaveFile {
     const best = fine ? b : null;
     // A record from before levels existed still shows that the boss fell.
     const level = Number.isInteger(r?.level) ? Math.min(TOP_LEVEL, Math.max(0, r!.level!)) : best && best.wins >= RUN.boss ? 1 : 0;
-    return { best, discovered: Array.isArray(r?.discovered) ? r.discovered.filter(isPart) : [], level };
+    return { best, discovered: Array.isArray(r?.discovered) ? r.discovered.filter(isPart) : [], level, rival: soundRival(r?.rival) ? r.rival : null };
   }
 
   /** Note a finished run and what it owned. Returns whether it is a new best. */
@@ -108,6 +115,12 @@ export class SaveFile {
     if (level < old.level || old.level >= TOP_LEVEL) return null;
     this.write(RECORD_KEY, { ...old, level: level + 1 });
     return level + 1;
+  }
+
+  /** Remember who won, or forget them once beaten. */
+  setRival(rival: Rival | null): void {
+    const old = this.loadRecord();
+    if (rival || old.rival) this.write(RECORD_KEY, { ...old, rival });
   }
 
   discover(parts: PartId[]): void {

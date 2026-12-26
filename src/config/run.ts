@@ -30,6 +30,8 @@ export const RUN = {
   /** Every fifth fight past the boss is a champion. */
   championEvery: 5,
   maxFoes: 3,
+  /** A rival from your last run waits at this fork unless it is a boss. It keeps this many of your parts. */
+  rivalFight: 3, rivalParts: 2, rivalHp: 1.1, rivalMinHp: 190,
   /** Opponents come softer than in a single duel: many fights share one hull. */
   hp: {
     rammer: 180, sidewinder: 155, mauler: 265, marksman: 120, torch: 130, welder: 115, drone: 70, bruiser: 190, bulwark: 220, harvester: 270, cyclone: 260,

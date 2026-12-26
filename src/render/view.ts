@@ -58,7 +58,7 @@ export class View {
   private layout: Layout | null = null;
   /** What each opponent may be announcing, one set per opponent. */
   private warnings = Array.from({ length: RUN.maxFoes }, () => ({
-    chevrons: buildChevrons(), saw: buildSawFan(), aim: buildAimLine(true), shove: buildShoveFan(), flame: buildFlameFan(), whirl: buildWhirlRing(),
+    chevrons: buildChevrons(), saw: buildSawFan(), aim: buildAimLine(true), shove: buildShoveFan(), flame: buildFlameFan(), whirl: buildWhirlRing(), slash: buildSlashFan(),
   }));
   private cone = buildCone();
   private beaconPulse = 0;
@@ -208,7 +208,7 @@ export class View {
     this.actors = duel.robots.map((r) => {
       // The single duel has no breakable parts, but its enemy should look the same.
       const gear = r.index > 0 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.fittings;
-      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : []);
+      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : [], r.stolen);
       const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
       const marker = r.index > 0 ? enemyMarker(crowded) : playerMarker();
       this.scene.add(model.root, shadow, marker);
@@ -452,7 +452,7 @@ export class View {
     const kickAlong = a.kick.x * f.x + a.kick.z * f.z;
     const kickSide = a.kick.x * f.z - a.kick.z * f.x;
     const motion = this.reducedMotion ? 0.4 : 1;
-    const rev = r.intent === 'telegraph' || r.intent === 'locked' || r.intent === 'windup' || r.intent === 'suck' || r.intent === 'ignite' || r.intent === 'spinwarn' ? Math.sin(this.clock * 70) * 0.025 * motion : 0;
+    const rev = r.intent === 'telegraph' || r.intent === 'locked' || r.intent === 'windup' || r.intent === 'suck' || r.intent === 'ignite' || r.intent === 'spinwarn' || r.intent === 'swingwarn' || r.intent === 'pullwarn' ? Math.sin(this.clock * 70) * 0.025 * motion : 0;
     model.body.rotation.x = (kickAlong * 0.22 - (r.boosting ? 0.07 : 0)) * motion + rev;
     model.body.rotation.z = (-kickSide * 0.25 + clamp(r.omega * along * 0.0016, -0.06, 0.06)) * motion;
     model.body.position.y = rev;
@@ -705,6 +705,16 @@ export class View {
     if (jet && (foe.intent === 'ignite' || foe.intent === 'burn')) {
       w.flame.mesh.visible = true;
       this.poseFlame(w.flame, foe, at, jet.mount, foe.intent === 'burn' ? 0.7 : 0.35 + 0.35 * Math.sin(this.clock * 18) ** 2);
+    }
+    const arm = foe.find('swing');
+    if (arm && (foe.intent === 'swingwarn' || arm.active >= 0)) {
+      w.slash.mesh.visible = true;
+      w.slash.mesh.position.set(at.x, 0.06, at.z);
+      w.slash.mesh.rotation.y = at.heading + MOUNT_YAW[arm.mount];
+      w.slash.uniforms.uColor.value.set(1, 0.2, 0.06);
+      w.slash.uniforms.uHead.value = 2;
+      w.slash.uniforms.uTail.value = 9;
+      w.slash.uniforms.uAlpha.value = arm.active >= 0 ? 0.95 : 0.4 + 0.3 * Math.sin(this.clock * 18) ** 2;
     }
     this.poseWhirl(w.whirl, foe, at);
     if (foe.intake) {

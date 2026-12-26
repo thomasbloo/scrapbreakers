@@ -142,9 +142,11 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 .rig.locked { border-style: dashed; } .rig.locked dl { opacity: .5; }
 .plain { min-height: 44px; padding: 0 14px; font-size: 15px; font-weight: 700; background: #0d0f1099; border-radius: 6px; }
 
+#stop-map .rival .pip { fill: var(--amber); }
 /* Salvage, shop, modifiers and road: choices left, rig right */
 .bay { display: grid; grid-template: auto 1fr auto / min(47%, 420px) minmax(0, 1fr); column-gap: 20px; background: linear-gradient(90deg, #15191cf5 0 36%, #15191c00 60%); }
 .bay header { grid-column: 1; } .bay h2 { font-size: 30px; color: var(--amber); }
+#salvage h2 { font-size: 26px; white-space: nowrap; }
 .bay header p { font-size: 15px; margin-top: 3px; }
 .offers { grid-row: 2; grid-column: 1; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 6px 0; }
 .offer { min-height: 50px; padding: 5px 12px; border-radius: 6px; background: #2a3237; border-left: 6px solid #56626a; text-align: left; }

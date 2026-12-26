@@ -1,5 +1,7 @@
 import { MODS } from '../config/mods';
 import { PART_IDS } from '../config/parts';
+import { PARTS } from '../config/parts';
+import { stolenParts, type Rival } from '../run/rival';
 import { LEVELS } from '../config/levels';
 import { PLAYER_RIGS, RIGS, SECRET_RIG, type PlayerRigId } from '../config/tuning';
 import type { RunState } from '../run/run';
@@ -88,7 +90,7 @@ export function fillCrown(s: RunState, best: boolean, opened: number | null): vo
 const facing = (duel: Duel): string => (duel.robots.length > 2 ? 'opponents' : duel.foe.rig.name);
 
 /** One sheet for a single fight and for the end of a run. A banked run has no fight to describe. */
-export function fillResult(r: DuelResult | null, duel: Duel | null, run: { state: RunState; best: boolean } | null): void {
+export function fillResult(r: DuelResult | null, duel: Duel | null, run: { state: RunState; best: boolean; rival?: Rival | null } | null): void {
   const s = run?.state;
   $('rematch').textContent = run ? 'New run' : 'Rematch';
   $('figures').innerHTML = '';
@@ -128,6 +130,10 @@ export function fillResult(r: DuelResult | null, duel: Duel | null, run: { state
     else if (last.weapon === 'wall') why = `${loser[0]!.toUpperCase()}${loser.slice(1)} hit the wall for the last ${amount} damage.`;
     else why = `Final hit: ${killer} ${weapon}, ${side}, for ${amount}.`;
   } else why = '';
+  if (run?.rival) {
+    const took = stolenParts(run.rival).map((p) => PARTS[p].name.toLowerCase()).join(' and ');
+    why += ` The ${RIGS[run.rival.id].name} took your ${took}. It will be waiting on your next run.`;
+  }
   $('reason').textContent = why;
 
   const best = r.bestImpact ? `${Math.round(r.bestImpact.damage)} at ${r.bestImpact.speed.toFixed(1)} m/s` : 'None';

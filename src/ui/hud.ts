@@ -34,6 +34,7 @@ const INTENTS: Record<Intent, [text: string, cls: string]> = {
   aim: ['Taking aim', 'warn'], aimlock: ['Aim locked, move!', 'danger'], fire: ['Firing', 'danger'], reload: ['Reloading, rush it!', 'open'],
   windup: ['Winding up a shove', 'warn'], shove: ['Shoving', 'danger'],
   ignite: ['Lighting up, get clear!', 'warn'], burn: ['Breathing fire, get behind!', 'danger'],
+  swingwarn: ['Swinging your arm, dodge!', 'warn'], pullwarn: ['Pull coming, get away!', 'warn'],
   spinwarn: ['Spinning up, back off!', 'warn'], whirl: ['Lead it into a wall!', 'danger'], mend: ['Repairing its partner', 'warn'],
   intake: ['Intake starting, get out!', 'warn'], suck: ['Pulling you in, boost!', 'danger'],
 };

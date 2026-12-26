@@ -13,7 +13,7 @@ const HIT: Partial<Record<WeaponId, SoundId>> = {
 /** Said the moment an opponent starts to mean it, whether or not it is on screen. */
 const ALERT: Partial<Record<Intent, SoundId>> = {
   telegraph: 'warn', locked: 'danger', spinup: 'warn', press: 'danger', aim: 'warn', aimlock: 'danger', windup: 'warn', intake: 'warn', suck: 'danger',
-  ignite: 'warn', burn: 'danger', spinwarn: 'warn', whirl: 'danger',
+  ignite: 'warn', burn: 'danger', swingwarn: 'warn', pullwarn: 'warn', spinwarn: 'warn', whirl: 'danger',
 };
 
 /** Turns what happened into what is heard and felt. No audio here, so it can be tested anywhere. */

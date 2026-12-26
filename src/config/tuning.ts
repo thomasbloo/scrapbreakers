@@ -220,6 +220,9 @@ export const FLAME = { range: 3.9, halfDeg: 20, damage: 4, interval: 0.15, burn:
 /** A chain that clears the space all round. Reach is from the centre of the robot. */
 export const FLAIL = { windup: 0.12, duration: 1.05, radius: 3, damage: 8, interval: 0.32, push: 4.5, stagger: 0.16, cooldown: 3.4 };
 
+/** A rival with your weapon: seconds of warning, seconds between uses, and what it hits for against your own. */
+export const THIEF = { first: 5, warn: 0.75, rest: 5, turnDeg: 150, aimDeg: 75, blade: 0.6, shots: 3 };
+
 /** Works only while nobody touches you. `max` is per fight. */
 export const REPAIR = { wait: 4, rate: 4, max: 24, range: 8, allyRate: 6, allyPause: 1.2 };
 

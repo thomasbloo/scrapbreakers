@@ -4,7 +4,8 @@ import { loadSettings, saveSettings } from './app/settings';
 import { STOCK, type Fitting, type Mount } from './config/parts';
 import { rulesOf } from './config/levels';
 import { RUN } from './config/run';
-import type { PlayerRigId } from './config/tuning';
+import type { EnemyId, PlayerRigId } from './config/tuning';
+import type { Rival } from './run/rival';
 import { InputBinder } from './input/bind';
 import { buildCommand } from './input/commander';
 import { View } from './render/view';
@@ -318,7 +319,7 @@ class App {
   private newRun(): void {
     const old = this.files.loadRun();
     if (old) this.files.settle(old);
-    const run = Run.start(this.rig, this.debugSeed ?? (Date.now() + this.fights * 104729) >>> 0, this.level ?? 0);
+    const run = Run.start(this.rig, this.debugSeed ?? (Date.now() + this.fights * 104729) >>> 0, this.level ?? 0, this.files.loadRecord().rival);
     this.files.saveRun(run.state);
     this.follow(run);
   }
@@ -474,16 +475,30 @@ class App {
   private settle(r: DuelResult): void {
     this.input.clear();
     const run = this.run;
+    let rival: Rival | null = null;
     if (run) {
-      run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost });
+      const met = run.facingRival;
+      const report = { won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, killer: this.killer(r) };
+      run.finishFight(report);
+      rival = run.grudge(report);
+      if (rival || (met && report.won)) this.files.setRival(rival);
       if (run.phase !== 'lost') {
         this.showPhase();
         return;
       }
     }
     this.mode = 'result';
-    fillResult(r, this.duel!, run && { state: run.state, best: this.isBest(run) });
+    fillResult(r, this.duel!, run && { state: run.state, best: this.isBest(run), rival });
     showScreen('result');
+  }
+
+  /** Who gets the credit for wrecking the player: the last to hit, else whoever is still standing. */
+  private killer(r: DuelResult): EnemyId | null {
+    if (r.winner === 0) return null;
+    const { robots } = this.duel!;
+    const by = robots[r.finalHit[0]?.source ?? 0];
+    const it = by && by.index > 0 && by.rig.id !== 'welder' ? by : robots.find((x) => x.index > 0 && !x.dead && x.rig.id !== 'welder');
+    return (it?.rig.id as EnemyId | undefined) ?? null;
   }
 
   private frame = (now: number): void => {

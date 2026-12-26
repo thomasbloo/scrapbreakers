@@ -5,11 +5,11 @@ import type { HullBody } from './physics';
 
 export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
   | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck'
-  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend';
+  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn';
 
 /** Attacks in progress. Team mates wait their turn, and nothing steers mid-attack. */
 export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([
-  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl',
+  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl', 'swingwarn', 'pullwarn',
 ]);
 
 export interface RobotPart extends Fitting {
@@ -112,6 +112,9 @@ export class Robot {
   whirl: { on: boolean; radius: number; damage: number } | null = null;
   /** When the whirl may next hit each robot. */
   whirlNext: number[] = [];
+
+  /** Mounts carrying something taken from the player in an earlier run. */
+  stolen: readonly Mount[] = [];
 
   intent: Intent = 'idle';
   /** Announced attack line, drawn on the floor. */

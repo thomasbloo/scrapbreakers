@@ -103,14 +103,14 @@ function driveTo(self: Robot, to: Vec2, cmd: Command, power: number, mayReverse 
 }
 
 /** Turn toward an error at a limited rate, with an optional creep forward. */
-function turnSlowly(self: Robot, err: number, cmd: Command, degPerSec: number, creep = 0.001): void {
+export function turnSlowly(self: Robot, err: number, cmd: Command, degPerSec: number, creep = 0.001): void {
   // The drive turns proportionally to the error, so a capped error caps the rate.
   const cap = (degPerSec / 11) * DEG;
   const f = forward(self.heading + clamp(err, -cap, cap));
   cmd.move = { x: f.x * creep, z: f.z * creep };
 }
 
-const bearingTo = (self: Robot, to: Vec2) => wrapAngle(headingOf(to.x - self.pos.x, to.z - self.pos.z) - self.heading);
+export const bearingTo = (self: Robot, to: Vec2) => wrapAngle(headingOf(to.x - self.pos.x, to.z - self.pos.z) - self.heading);
 
 /** Pull clear of a clinch: whichever way is open, in reverse if that is quicker. */
 function breakAway(duel: Duel, self: Robot, foe: Target, cmd: Command): void {

@@ -1,13 +1,14 @@
 import type { ArenaId } from '../config/arenas';
-import { ENEMY_LOADOUTS, PARTS, type Fitting } from '../config/parts';
+import { ENEMY_LOADOUTS, PARTS, type Fitting, type Mount } from '../config/parts';
 import { HAZARD_ARENAS, RUN, THREAT, type Tier } from '../config/run';
 import { BOSSES, RIGS, type EnemyId } from '../config/tuning';
 import { rulesOf } from '../config/levels';
+import { rivalFight, type Rival } from './rival';
 import type { EnemySpec } from '../sim/duel';
 import { makeRng } from '../sim/math';
 
 export interface Encounter {
-  foes: { id: EnemyId; parts: Fitting[] }[];
+  foes: { id: EnemyId; parts: Fitting[]; /** Mounts with your parts on them: this one beat you before. */ stolen?: Mount[] }[];
   /** Everyone fights everyone. */
   freeForAll: boolean;
   arena: ArenaId;
@@ -50,8 +51,13 @@ function meet(rng: Rng, ids: EnemyId[], tier: Tier, arena: ArenaId, freeForAll =
 const bossOf = (seed: number, fight: number): EnemyId => pick(stream(seed, fight, 3), BOSSES);
 
 /** The choices on the road to a given fight. The same seed always deals the same ones. */
-export function encountersFor(seed: number, fight: number, level = 0): Encounter[] {
+export function encountersFor(seed: number, fight: number, level = 0, rival: Rival | null = null): Encounter[] {
   const plain = deal(seed, fight);
+  if (rival && rivalFight(rival) === fight) {
+    const at = plain.length - 1;
+    const { id, parts, stolen } = rival;
+    plain[at] = { ...plain[at]!, foes: [{ id, parts, stolen }], freeForAll: false };
+  }
   const rules = rulesOf(level);
   // Its own stream, so the road itself is the same at every level.
   const rng = stream(seed, fight, 4);
@@ -60,7 +66,7 @@ export function encountersFor(seed: number, fight: number, level = 0): Encounter
       const room = e.foes.length < RUN.maxFoes && fight === RUN.boss;
       return rules.escort && room ? { ...e, foes: [...e.foes, { id: 'drone' as const, parts: ENEMY_LOADOUTS.drone[0]! }] } : e;
     }
-    return rules.extraPart && e.foes.length === 1 ? { ...e, foes: [{ ...e.foes[0]!, parts: addGear(rng, e.foes[0]!.parts) }] } : e;
+    return rules.extraPart && e.foes.length === 1 && !e.foes[0]!.stolen ? { ...e, foes: [{ ...e.foes[0]!, parts: addGear(rng, e.foes[0]!.parts) }] } : e;
   });
 }
 
@@ -124,8 +130,8 @@ export function specsFor(e: Encounter, fight: number): EnemySpec[] {
   const climb = 1 + Math.max(0, fight - RUN.hpFrom) * RUN.hpStep;
   const group = e.foes.length > 1;
   return e.foes.map((f) => ({
-    id: f.id, parts: f.parts,
-    hp: Math.round(RUN.hp[f.id] * climb * (group && f.id !== 'drone' && !BOSSES.includes(f.id) ? RUN.groupHp : 1)),
+    id: f.id, parts: f.parts, ...(f.stolen && { stolen: f.stolen }),
+    hp: f.stolen ? Math.round(Math.max(RUN.rivalMinHp, RUN.hp[f.id] * RUN.rivalHp)) : Math.round(RUN.hp[f.id] * climb * (group && f.id !== 'drone' && !BOSSES.includes(f.id) ? RUN.groupHp : 1)),
   }));
 }
 
@@ -133,6 +139,7 @@ export function specsFor(e: Encounter, fight: number): EnemySpec[] {
 export function encounterName(e: Encounter): string {
   const count = new Map<EnemyId, number>();
   for (const f of e.foes) count.set(f.id, (count.get(f.id) ?? 0) + 1);
+  if (e.foes[0]!.stolen) return `Rival ${RIGS[e.foes[0]!.id].name}`;
   const words = [...count].map(([id, n]) => (n === 1 ? RIGS[id].name : `${n === 2 ? 'Two' : 'Three'} ${id === 'marksman' ? 'marksmen' : `${RIGS[id].name.toLowerCase()}s`}`));
   return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]!;
 }
