@@ -81,6 +81,13 @@ describe('driving', () => {
     expect(against(80).speed).toBeLessThan(1);
   });
 
+  it('a boost with the nose already on a wall still counts as one, and leaves its mine', () => {
+    const { duel } = setup('magpie', [-12, -9, 0]);
+    place(duel, 0, 14.9 - RIGS.magpie.half.z, 0, EAST);
+    run(duel, 0.3, { boost: true, move: { x: 1, z: 0 } });
+    expect(duel.mines).toHaveLength(1);
+  });
+
   it('boost lunges at 1.8x cruise, then waits out its cooldown', () => {
     const { duel } = setup('gladiator', [7, 9, 0]);
     place(duel, 0, -12, 0, EAST);

@@ -3,25 +3,36 @@
 Build a combat robot from the wrecks of its opponents. Drive it yourself. Fight until it breaks.
 The full design is in [CLAUDE.md](CLAUDE.md).
 
-## Current milestone: M6, reasons to go again
+## Current milestone: M7, better driving and smarter opponents
 
-The brief ends at M4. The owner picked the eight additions in M6 from a list.
+The owner picked these from a list of suggestions.
 
-1. **Your own parts can break**, from fight 2 on. Mend one at a service stop for 10 scrap, or from a wreck instead of taking something.
-2. **Six difficulty levels.** Beating the boss opens the next one.
-3. **Wheels and engines**, two new sockets that change how the robot drives.
-4. **Five more modifiers**, ten in all.
-5. **A fourth rig, the Magpie.** Beat a boss to take it on a run. It can be tried in a single fight at any time.
-6. **The Switchyard**, an arena where floor switches drop a press or light the oil.
-7. **Rivals.** Whoever ends your run takes up to two of your parts and waits for you on the next one.
-8. **Fights with a clock.** Hold out for 45 seconds, or catch the Courier within 40.
+**Driving**
+
+- Each rig has its own weight: time to top speed, coasting, grip and turning.
+- Hard turns at speed slide, then bite. A boost out of a slide lasts a fifth longer and burns blue. **Extra grip** in the settings calms the slides.
+- A boost starts harder and runs out softly. Its average speed is still 1.8 times cruise.
+- Tyre marks, dust, body lean on springs and a camera that draws back with speed.
+- An engine note, tyre squeal and scraping, for your own machine only.
+- A shallow touch on a wall slides along it. Only a square hit stops you.
+
+**Opponents**
+
+- Each ordinary opponent has a character from fight 2 on, shown before the fight.
+- Badly hurt, or without its main weapon, it turns reckless or guarded.
+- It learns which way you dodge and aims there. The floor always shows the line it will really take, so it can be bluffed.
+- Partners come round your side while one has your attention.
+- They hesitate, overshoot and get carried away.
+- A beaten rival comes back once more and has learned from what beat it.
+
+No attack hits harder and no warning is shorter.
 
 Six fights on a branching road to a boss, with a service stop after fights 2 and 4, then endless fights for score.
 It also has the two additions the owner asked for: arena hazards, and fights against several opponents.
 A run saves itself at every step and carries on after closing the page.
 
 M1 and M2 were approved after phone playtests. M3 was merged on the owner's word. The owner played M4 on a phone and found it too easy.
-M5 was merged on the owner's word. M6 has not been played on a phone yet.
+M5 and M6 were merged on the owner's word. M7 has not been played on a phone yet.
 
 ### How a run works
 
@@ -61,7 +72,19 @@ Each level keeps every rule before it. No level shortens a warning.
 
 - The robot that ended your run takes up to two of your parts that fit on it, and wears them in your colours. A boss takes one.
 - It stops to warn you, then uses your weapon once. Hit it hard during the warning and it gives up.
-- Beat it and the feud is over. Avoid it and it is still there next run. A new defeat replaces it.
+- Avoid it and it is still there next run. A new defeat replaces it.
+- Beat it and it returns once more, without your parts, at fight 5 or in the boss's place. It rushes you if a gun beat it, covers itself if something close did, and stops charging early if a wall did. After that the feud is over.
+
+### Characters
+
+| Character | How it drives |
+| --- | --- |
+| Hothead | Short pauses, poor aim, overruns after a miss and stalls longer |
+| Patient | Waits up to 2.2 seconds for you to spend your boost |
+| Careful | Backs off nose first when hit, and often hesitates |
+| Show-off | Stops for a second to celebrate a good hit |
+
+Fight 1, bosses, Couriers and Welders have none. The numbers are in `src/config/tempers.ts`.
 
 ### Fights with a clock
 
@@ -224,11 +247,18 @@ Share of runs in which scripted drivers beat the boss, 14 to 18 runs each, so gi
 They fight worse than a person and never build with a plan, so treat these as a comparison, not a forecast.
 They hold about 50 scrap at a stop, which buys one good part. Prices are unchanged.
 
-### Balance in M6
+### Balance in M7
 
-Share of runs in which the practised scripted drivers beat the boss at level 1, 20 runs each, so give or take 10 points:
-Gladiator 30%, Juggernaut 5 to 15%, Gunner 40%, Magpie 15%. Sampled higher levels came out lower.
-They lose one of their own parts about once in four to twenty-five fights. The learner drivers beat the boss in 0 to 10% of runs.
+Share of runs in which the practised scripted drivers beat the boss at level 1, 20 to 24 runs each, so give or take 10 points:
+
+| Rig | M6 | M7 |
+| --- | --- | --- |
+| Gladiator | 30% | 25% |
+| Juggernaut | 5 to 15% | 15 to 20% |
+| Gunner | 40% | 45% |
+| Magpie | 15% | 21 to 25% |
+
+The opponents' new behaviour left these about where they were, as intended. The Magpie went from 110 to 120 health because sliding into walls cost it.
 
 ### Checks
 
@@ -239,10 +269,15 @@ production bundle in Chromium (needs Playwright). `npm run balance` and
 
 The smoke run takes `duel`, `garage`, `run` or `crowd` after an output folder to run one section.
 
-Not checked: anything in M6 on a real phone, how the sounds sound and the vibration feels, real-device frame rate, Safari and Firefox.
+Not checked: anything in M7 on a real phone, how the sounds sound and the vibration feels, real-device frame rate, Safari and Firefox.
 
 ### Open questions for the playtest
 
+- Do the rigs feel different in the thumb? Is the sliding fun or does it get in the way?
+- Is the engine sound welcome after ten minutes?
+- Did you notice an opponent's character without reading its label?
+- Did one guess your dodge, and did you manage to fool it?
+- Did teams feel cleverer, or only more crowded?
 - Did losing a part make you protect a side, or was it only annoying?
 - Did a rival make you want another run?
 - Did you take the fight with a clock, and was the Courier catchable?

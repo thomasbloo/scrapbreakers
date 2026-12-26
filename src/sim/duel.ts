@@ -472,6 +472,8 @@ export class Duel {
       const drifted = r.drift > DRIVE.driftTime;
       r.boostLeft = r.rig.boost.duration * (drifted ? DRIVE.driftBoost : 1);
       r.boostCooldown = r.rig.boost.cooldown;
+      // Noted at once: something solid may cut it short within this very step.
+      r.wasBoosting = true;
       this.events.push({ type: 'boost', robot: r.index, ...(drifted && { drifted }) });
     }
 

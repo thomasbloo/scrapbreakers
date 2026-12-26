@@ -512,11 +512,11 @@ class App {
   }
 
   /** What hurt the opponent most, and what whoever matters next picked up about the player. */
-  private lessons(r: DuelResult): { how: WeaponId | null; habit: number } {
+  private lessons(r: DuelResult): { how: WeaponId; habit: number } {
     const { robots } = this.duel!;
     const by = Object.entries(r.taken[1]).sort((a, b) => b[1].damage - a[1].damage)[0];
     const who = r.winner === 0 ? robots[1] : robots.find((x) => x.rig.id === this.killer(r) && x.index > 0);
-    return { how: (by?.[0] as WeaponId | undefined) ?? null, habit: who?.mind?.habit ?? 0 };
+    return { how: (by?.[0] as WeaponId | undefined) ?? 'body', habit: who?.mind?.habit ?? 0 };
   }
 
   /** Who gets the credit for wrecking the player: the last to hit, else whoever is still standing. */
