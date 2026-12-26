@@ -176,7 +176,7 @@ if (each) {
       const ids = n === RUN.boss ? ['harvester', 'cyclone'] as const : ['rammer', 'sidewinder', 'marksman', 'torch', 'bruiser', 'drone'] as const;
       for (const id of ids) {
         const rival = makeRival(id, STOCK[rig], null);
-        if (rival) met.set(`Rival ${id}`, Array.from({ length: N }, (_, s) => encountersFor(s + 1, n, 0, rival).at(-1)!));
+        if (rival) met.set(`Rival ${id}`, Array.from({ length: N }, (_, s) => encountersFor(s + 1, n, 0, [rival]).at(-1)!));
       }
     }
     for (const [key, list] of met) {

@@ -23,9 +23,9 @@ describe('wheels and engines', () => {
   it('drift tyres keep sliding where grip tyres hold, and grip tyres ignore oil', () => {
     const slide = rolling({ vx: 8 });
     const left = (f: Fitting[], slip = false) => Math.abs(drive(f, { ...slide, slip }, 0.2).vx);
-    expect(left([on('drifters', 'wheels')])).toBeGreaterThan(left([]) * 2.5);
+    expect(left([on('drifters', 'wheels')])).toBeGreaterThan(left([]) * 1.4);
     expect(left([on('grips', 'wheels')])).toBeLessThan(left([]) * 0.5);
-    expect(left([], true)).toBeGreaterThan(left([]) * 2);
+    expect(left([], true)).toBeGreaterThan(left([]) * 1.25);
     expect(left([on('grips', 'wheels')], true)).toBe(left([on('grips', 'wheels')]));
   });
 

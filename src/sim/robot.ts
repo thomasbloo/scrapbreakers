@@ -1,11 +1,13 @@
 import { PARTS, PART_RULES, actionsOf, isOutside, ownDurability, type Fitting, type Mount, type PartId } from '../config/parts';
 import { CANNON, type PrimaryKind, type RigDef } from '../config/tuning';
 import type { Vec2 } from './math';
+import type { Mind } from './mind';
 import type { HullBody } from './physics';
 
 export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
   | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck'
-  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn' | 'flee';
+  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn' | 'flee'
+  | 'wait' | 'doubt' | 'guard' | 'gloat' | 'flank' | 'overrun';
 
 /** Attacks in progress. Team mates wait their turn, and nothing steers mid-attack. */
 export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([
@@ -72,6 +74,13 @@ export class Robot {
   /** Set while a boost runs, so its end can be noticed whatever cut it short. */
   wasBoosting = false;
   boostCooldown = 0;
+  /** Time left in which speed above cruise runs out softly. */
+  glide = 0;
+  /** How long the tyres have been sliding, and how loose they are allowed to get. */
+  drift = 0;
+  loose = 1;
+  /** Speed along a wall it is grinding against, and where. */
+  scrape: { speed: number; at: Vec2 } | null = null;
   stagger = 0;
   handbrake = false;
   wall: Vec2 | null = null;
@@ -116,6 +125,8 @@ export class Robot {
   /** Mounts carrying something taken from the player in an earlier run. */
   stolen: readonly Mount[] = [];
 
+  /** Opponents only: temperament, mood and what it has learned. */
+  mind: Mind | null = null;
   intent: Intent = 'idle';
   /** Announced attack line, drawn on the floor. */
   chargeLine: { heading: number; length: number } | null = null;

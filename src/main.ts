@@ -1,5 +1,7 @@
 import './ui/style.css';
 import { FixedLoop } from './app/loop';
+import { listen } from './audio/engine';
+import { TEMPER_IDS, hasTemper } from './config/tempers';
 import { loadSettings, saveSettings } from './app/settings';
 import { STOCK, type Fitting, type Mount } from './config/parts';
 import { rulesOf } from './config/levels';
@@ -12,7 +14,7 @@ import { View } from './render/view';
 import { specsFor } from './run/encounters';
 import { Run } from './run/run';
 import { SaveFile, type Store } from './run/save';
-import { Duel, type DuelOptions, type DuelResult, type SimEvent } from './sim/duel';
+import { Duel, type DuelOptions, type DuelResult, type SimEvent, type WeaponId } from './sim/duel';
 import { initPhysics } from './sim/physics';
 import { $, Hud, WEAPON_NAMES } from './ui/hud';
 import { GarageScreen } from './ui/garage';
@@ -189,6 +191,7 @@ class App {
     };
     bind('opt-sound', 'sound');
     bind('opt-shake', 'shake');
+    bind('opt-grip', 'grip');
     $('opt-shake').closest('label')!.hidden = !Sound.canShake;
     bind('opt-low', 'low');
     bind('opt-motion', 'calm');
@@ -218,6 +221,7 @@ class App {
     this.view.reducedMotion = this.settings.calm;
     this.sound.on = this.settings.sound;
     this.sound.shake = this.settings.shake;
+    if (this.duel) this.duel.player.loose = this.settings.grip ? 0 : 1;
     document.body.classList.toggle('calm', this.settings.calm);
     $('diag').hidden = !this.settings.diagnostics;
   }
@@ -319,7 +323,7 @@ class App {
   private newRun(): void {
     const old = this.files.loadRun();
     if (old) this.files.settle(old);
-    const run = Run.start(this.rig, this.debugSeed ?? (Date.now() + this.fights * 104729) >>> 0, this.level ?? 0, this.files.loadRecord().rival);
+    const run = Run.start(this.rig, this.debugSeed ?? (Date.now() + this.fights * 104729) >>> 0, this.level ?? 0, ...this.waiting());
     this.files.saveRun(run.state);
     this.follow(run);
   }
@@ -403,10 +407,14 @@ class App {
       } satisfies DuelOptions);
     } else {
       Object.assign(options, this.setup.options);
+      // Another character each time, so a rematch is not a replay.
+      options.temper = TEMPER_IDS[Math.floor(Math.random() * TEMPER_IDS.length)];
+      options.enemies = options.enemies?.map((e) => (hasTemper(e.id) ? { ...e, temper: TEMPER_IDS[Math.floor(Math.random() * TEMPER_IDS.length)] } : e));
       options.wear = !!options.enemies;
       if (this.testing) options.playerFittings = this.builds[this.rig];
     }
     this.duel = new Duel(this.rig, options);
+    this.duel.player.loose = this.settings.grip ? 0 : 1;
     this.view.startDuel(this.duel);
     this.cues.reset();
     const { arena } = this.duel;
@@ -479,11 +487,14 @@ class App {
     const run = this.run;
     let rival: Rival | null = null;
     if (run) {
-      const met = run.facingRival;
-      const report = { won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, killer: this.killer(r), escaped: r.by === 'escaped' };
+      const met = run.facingRematch ? 'rematch' : run.facingRival ? 'rival' : null;
+      const report = { won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, killer: this.killer(r), escaped: r.by === 'escaped', ...this.lessons(r) };
+      const again = run.rematch(report);
       run.finishFight(report);
       rival = run.grudge(report);
-      if (rival || (met && report.won)) this.files.setRival(rival);
+      if (rival || (met === 'rival' && report.won)) this.files.setRival(rival);
+      // It had its second chance, whichever way that went.
+      if (again || met === 'rematch') this.files.setRematch(again);
       if (run.phase !== 'lost') {
         this.showPhase();
         return;
@@ -492,6 +503,20 @@ class App {
     this.mode = 'result';
     fillResult(r, this.duel!, run && { state: run.state, best: this.isBest(run), rival });
     showScreen('result');
+  }
+
+  /** Everyone with a score to settle, for a new run. */
+  private waiting(): [Rival | null, Rival | null] {
+    const { rival, rematch } = this.files.loadRecord();
+    return [rival, rematch];
+  }
+
+  /** What hurt the opponent most, and what whoever matters next picked up about the player. */
+  private lessons(r: DuelResult): { how: WeaponId; habit: number } {
+    const { robots } = this.duel!;
+    const by = Object.entries(r.taken[1]).sort((a, b) => b[1].damage - a[1].damage)[0];
+    const who = r.winner === 0 ? robots[1] : robots.find((x) => x.rig.id === this.killer(r) && x.index > 0);
+    return { how: (by?.[0] as WeaponId | undefined) ?? 'body', habit: who?.mind?.habit ?? 0 };
   }
 
   /** Who gets the credit for wrecking the player: the last to hit, else whoever is still standing. */
@@ -509,9 +534,13 @@ class App {
     this.lastFrame = now;
     const dt = Math.min(real, 0.1);
     if (real > 0) this.fps += (1 / real - this.fps) * 0.08;
-    if (this.portrait) return;
+    if (this.portrait) {
+      this.sound.engine(null);
+      return;
+    }
 
     const duel = this.duel;
+    this.sound.engine(duel && this.mode === 'fight' ? listen(duel.player) : null);
     if (!duel) {
       this.view.renderShowcase(dt);
     } else {

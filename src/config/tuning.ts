@@ -18,8 +18,12 @@ export interface RigDef {
   /**
    * `steer` scales turn speed during the lunge. `grip` is how fast travel swings
    * round to follow the nose (per second).
+   * `punch` puts more of the speed at the start and `glide` lets it run out softly, for a
+   * boost of the same length.
    */
-  boost: { mult: number; duration: number; cooldown: number; steer: number; grip: number };
+  boost: { mult: number; duration: number; cooldown: number; steer: number; grip: number; punch?: number; glide?: number };
+  /** How the chassis carries its weight. The common one if missing. */
+  handling?: Handling;
   /** Chassis has a handbrake, which takes one of the two action buttons. */
   brake: boolean;
   spikes: boolean;
@@ -35,6 +39,18 @@ export interface RigDef {
   drive?: DriveKit;
   signature: string;
   hint: string;
+}
+
+export interface Handling {
+  /** Seconds from rest to top speed, and from top speed to rest. */
+  cruise: number;
+  coast: number;
+  /** How fast a sideways slide dies, per second. */
+  grip: number;
+  /** Share of that grip the tyres lose in a full slide. */
+  drift: number;
+  /** How quickly the hull starts and stops turning. */
+  nimble: number;
 }
 
 /** Multipliers on ordinary driving. */
@@ -57,7 +73,8 @@ export const RIGS: Record<RigId, RigDef> = {
   gladiator: {
     id: 'gladiator', name: 'Gladiator', hp: 110, mass: 10, maxSpeed: 10, turnDeg: 260,
     half: { x: 0.9, z: 1.2 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30, punch: 0.12, glide: 0.25 },
+    handling: { cruise: 0.6, coast: 0.45, grip: 8, drift: 0.7, nimble: 28 },
     brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Sweeping blade',
     hint: 'Dodge the charge, then SLASH while its nose points away from you.',
@@ -65,7 +82,8 @@ export const RIGS: Record<RigId, RigDef> = {
   juggernaut: {
     id: 'juggernaut', name: 'Juggernaut', hp: 160, mass: 16, maxSpeed: 8, turnDeg: 205,
     half: { x: 1.0, z: 1.25 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30, punch: 0.08, glide: 0.4 },
+    handling: { cruise: 0.74, coast: 0.66, grip: 6.5, drift: 0.5, nimble: 28 },
     brake: true, spikes: true, spikeScale: { front: 0.25, flank: 1.7 }, armor: { front: 0.25 },
     signature: 'Front spikes',
     hint: 'Ram its side or rear with BOOST. Nose to nose hurts you more. BRAKE turns fast.',
@@ -73,15 +91,17 @@ export const RIGS: Record<RigId, RigDef> = {
   gunner: {
     id: 'gunner', name: 'Gunner', hp: 85, mass: 8, maxSpeed: 11, turnDeg: 285,
     half: { x: 0.85, z: 1.15 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30, punch: 0.16, glide: 0.18 },
+    handling: { cruise: 0.42, coast: 0.36, grip: 12, drift: 0.45, nimble: 40 },
     brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Roof cannon',
     hint: 'Hold and drag GUN to aim: full damage. A quick tap aims itself but hits softer.',
   },
   magpie: {
-    id: 'magpie', name: 'Magpie', hp: 110, mass: 8, maxSpeed: 12, turnDeg: 300,
+    id: 'magpie', name: 'Magpie', hp: 120, mass: 8, maxSpeed: 12, turnDeg: 300,
     half: { x: 0.8, z: 1.05 },
-    boost: { mult: 1.5, duration: 0.26, cooldown: 1.6, steer: 2.4, grip: 30 },
+    boost: { mult: 1.5, duration: 0.26, cooldown: 1.6, steer: 2.4, grip: 30, punch: 0.12, glide: 0.15 },
+    handling: { cruise: 0.46, coast: 0.45, grip: 9, drift: 0.42, nimble: 34 },
     brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 }, mineScale: 2.1,
     signature: 'Magnet and mines',
     hint: 'Every BOOST drops a mine. Lay two or three, then PULL to slam them into your target.',
@@ -190,6 +210,19 @@ export const DRIVE = {
   timeToCoast: 0.45,
   /** Exponential rate at which sideways drift dies. */
   lateralDamp: 9,
+  nimble: 32,
+  /** Sideways speed as a share of top speed: where tyres begin to let go, and where they are fully loose. */
+  slideFrom: 0.18, slideFull: 0.55,
+  /** Share of the sideways speed a slide scrubs off that comes back as forward speed. */
+  carry: 0.45,
+  /** Sideways speed, in m/s, that counts as drifting for marks, noise and the longer boost. */
+  driftAt: 2.4,
+  /** Held this long, a drift makes the next boost this much longer. */
+  driftTime: 0.16, driftBoost: 1.2,
+  /** How slowly speed above cruise bleeds off while a boost runs out. */
+  glideBrake: 0.4,
+  /** Nose into a wall by less than this (0 along it, 1 square on) and it slides along instead of stopping. */
+  scrape: 0.77, scrapeLoss: 1.6,
   staggerLateralDamp: 2.5,
   staggerAccel: 0.25,
   staggerSteer: 0.35,

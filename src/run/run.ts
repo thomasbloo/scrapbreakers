@@ -4,7 +4,8 @@ import { rulesOf } from '../config/levels';
 import { RUN } from '../config/run';
 import { RIGS, type EnemyId, type PlayerRigId, type RigDef } from '../config/tuning';
 import { encountersFor, stream, type Encounter } from './encounters';
-import { makeRival, type Rival } from './rival';
+import type { WeaponId } from '../sim/duel';
+import { makeRematch, makeRival, type Rival } from './rival';
 import { mend, place, store, type Loadout, type Plan } from './garage';
 
 export type { Loadout } from './garage';
@@ -42,6 +43,9 @@ export interface FightReport {
   killer?: EnemyId | null;
   /** The Courier got away: no win, but no wreck either. */
   escaped?: boolean;
+  /** What did most of the damage to the opponent, and what the one that matters learned of your dodging. */
+  how?: WeaponId | null;
+  habit?: number;
 }
 
 /** Everything about a run, as plain data: this is exactly what gets saved. */
@@ -71,7 +75,11 @@ export interface RunState {
   readonly level?: number;
   /** Who ended the last run. It waits somewhere on this one. */
   readonly rival?: Rival | null;
+  /** One you have beaten once already, back for more. */
+  readonly rematch?: Rival | null;
 }
+
+export const rivalsOf = (s: Pick<RunState, 'rival' | 'rematch'>): Rival[] => [s.rival, s.rematch].filter((r) => !!r);
 
 const refuse = (reason: string): Plan => ({ ok: false, reason, remove: null });
 
@@ -91,9 +99,9 @@ export class Run {
     this.s = from.loadout.broken ? from : { ...from, loadout: { ...from.loadout, broken: [] } };
   }
 
-  static start(rig: PlayerRigId, seed: number, level = 0, rival: Rival | null = null): Run {
+  static start(rig: PlayerRigId, seed: number, level = 0, rival: Rival | null = null, rematch: Rival | null = null): Run {
     return new Run({
-      version: 1, seed: seed >>> 0, rig, fight: 1, phase: 'fight', options: encountersFor(seed >>> 0, 1, level, rival), picked: 0, level, rival,
+      version: 1, seed: seed >>> 0, rig, fight: 1, phase: 'fight', options: encountersFor(seed >>> 0, 1, level), picked: 0, level, rival, rematch,
       loadout: { hp: RIGS[rig].hp, fittings: STOCK[rig], spares: [], broken: [], scrap: RUN.startScrap },
       mods: [], wins: 0, elites: 0, time: 0, broken: [], offers: [], choice: null, modOffers: [], shop: null, trail: [0],
     });
@@ -110,8 +118,14 @@ export class Run {
   /** After a loss: who will be waiting next time, and with what. */
   grudge(report: FightReport): Rival | null {
     if (this.s.phase !== 'lost' || !report.killer) return null;
-    return makeRival(report.killer, this.s.loadout.fittings, this.s.rival ?? null);
+    return makeRival(report.killer, this.s.loadout.fittings, this.s.rival ?? null, report.habit);
   }
+  /** After beating the one with your parts: it limps off and comes back once more. */
+  rematch(report: FightReport): Rival | null {
+    const { rival } = this.s;
+    return report.won && report.how && rival && this.facingRival && !this.facingRematch ? makeRematch(rival, report.how, report.habit) : null;
+  }
+  get facingRematch(): boolean { return this.encounter.foes.some((f) => !!f.scar); }
   get loadout(): Loadout { return this.s.loadout; }
   get encounter(): Encounter { return this.s.options[this.s.picked]!; }
   get maxHp(): number { return RIGS[this.s.rig].hp; }
@@ -330,7 +344,7 @@ export class Run {
   private toRoute(change: Partial<RunState>): boolean {
     const fight = this.s.fight + 1;
     return this.set({
-      ...change, phase: 'route', fight, options: encountersFor(this.s.seed, fight, this.level, this.s.rival), picked: 0, choice: null, offers: [], broken: [], modOffers: [],
+      ...change, phase: 'route', fight, options: encountersFor(this.s.seed, fight, this.level, rivalsOf(this.s)), picked: 0, choice: null, offers: [], broken: [], modOffers: [],
     }, 'remember');
   }
 

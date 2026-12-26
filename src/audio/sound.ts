@@ -1,4 +1,5 @@
 import type { Report } from './cues';
+import { EngineSound, type Running } from './engine';
 import { SOUNDS, Synth, type SoundId } from './synth';
 
 /** The same sound again within this many seconds is dropped, or a crowd turns to mush. */
@@ -11,6 +12,7 @@ export class Sound {
   shake = true;
   private synth: Synth | null = null;
   private context: AudioContext | null = null;
+  private motor: EngineSound | null = null;
   private last = new Map<SoundId, number>();
 
   constructor() {
@@ -31,10 +33,12 @@ export class Sound {
       if (!this.context) {
         this.context = new AudioContext({ latencyHint: 'interactive' });
         this.synth = new Synth(this.context);
+        this.motor = new EngineSound(this.context, this.synth.out, this.synth.hissing);
       }
       if (this.context.state !== 'running') void this.context.resume().catch(() => {});
     } catch {
       this.synth = null;
+      this.motor = null;
     }
   };
 
@@ -45,6 +49,11 @@ export class Sound {
     if (now - (this.last.get(id) ?? -1) < APART) return;
     this.last.set(id, now);
     SOUNDS[id](synth, { size, pan });
+  }
+
+  /** The player's own machine, every frame. Null when nothing is running. */
+  engine(r: Running | null): void {
+    if (this.context?.state === 'running') this.motor?.set(this.on ? r : null);
   }
 
   report(r: Report): void {

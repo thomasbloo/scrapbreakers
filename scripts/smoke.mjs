@@ -115,6 +115,9 @@ async function duelChecks() {
   check('sound starts after the first taps', (await state()).sound === 'running', (await state()).sound);
   await page.tap('#open-settings');
   await shot('settings');
+  await page.tap('#opt-grip');
+  check('extra grip is remembered', await page.evaluate(() => JSON.parse(localStorage.getItem('scrapbreakers.settings')).grip) === true);
+  await page.tap('#opt-grip');
   const settings = '#settings .card, #settings button, #settings label';
   check('settings fit 640 x 360', await inside(settings) === 0 && await clashes('#settings button, #settings label, #settings h2, #build') === 0);
   await page.evaluate(() => { window.buzzed = []; navigator.vibrate = (x) => window.buzzed.push(x); });
@@ -479,7 +482,8 @@ async function garageChecks() {
   check('lifting one weapon keeps the other two', (await until((x) => x.held.stick && !x.held.primary && x.held.second, 1500)) !== null);
   await lift(3);
   await press(4, boost.x, boost.y);
-  check('a boost drops a mine', (await until((x) => x.mines > 0, 3000)) !== null);
+  const mined = await until((x) => x.mines > 0, 3000);
+  check('a boost drops a mine', mined !== null, mined ? '' : JSON.stringify(await state()));
   await lift(4);
   await lift(1);
   await shot('mine');

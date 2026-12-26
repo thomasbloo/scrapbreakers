@@ -7,7 +7,8 @@ import { encounterName, gearOf, type Encounter } from '../run/encounters';
 import type { Plan } from '../run/garage';
 import type { Run } from '../run/run';
 import { $ } from './hud';
-import { stolenParts } from '../run/rival';
+import { TEMPERS } from '../config/tempers';
+import { rematchNote, stolenParts } from '../run/rival';
 import { drawMap } from './map';
 import { MOUNT_NAMES, controlsLine, mountChips, statRows } from './stats';
 
@@ -20,6 +21,8 @@ export interface StopHooks {
 }
 
 type Pick = { kind: 'part'; index: number; mount: Mount | 'store' } | { kind: 'mod' } | { kind: 'repair' } | { kind: 'mend' } | { kind: 'reroll' };
+
+const lower = (s: string): string => s[0]!.toLowerCase() + s.slice(1);
 
 const TIER = { standard: '', elite: 'Elite', boss: 'Boss' } as const;
 
@@ -86,7 +89,7 @@ export class StopScreen {
     $('stop-title').textContent = fight === RUN.boss ? 'Boss fight' : `Fight ${fight}${fight <= RUN.boss ? ` of ${RUN.boss}` : ''}`;
     $('stop-sub').textContent = forks ? 'Pick your next fight.' : fight === RUN.boss ? 'This is what you built it for.' : 'Only one way on.';
     options.forEach((e, i) => {
-      this.card(String(i), encounterName(e), [TIER[e.tier], e.foes[0]!.stolen ? 'Settle it' : '', e.freeForAll ? 'Three-way' : '', e.goal ? `${GOALS[e.goal].time} seconds` : ''].filter(Boolean).join(', '),
+      this.card(String(i), encounterName(e), [TIER[e.tier], e.foes[0]!.scar ? 'Last round' : e.foes[0]!.stolen ? 'Settle it' : '', e.foes.length === 1 && !e.foes[0]!.stolen && e.foes[0]!.temper ? TEMPERS[e.foes[0]!.temper].name : '', e.freeForAll ? 'Three-way' : '', e.goal ? `${GOALS[e.goal].time} seconds` : ''].filter(Boolean).join(', '),
         this.briefing(e), i === picked, () => {
           r.pick(i);
           this.render();
@@ -94,13 +97,15 @@ export class StopScreen {
     });
     const e = r.encounter;
     const mine = stolenParts(e.foes[0]!).map((p) => PARTS[p].name.toLowerCase());
-    $('stop-note').textContent = mine.length ? `It ended your last run and wears your ${mine.join(' and ')}. Win to take ${mine.length > 1 ? 'one' : 'it'} back.`
+    const { temper, scar, habit } = e.foes[0]!;
+    $('stop-note').textContent = scar ? rematchNote({ ...e.foes[0]!, stolen: [], wins: 0, scar, habit })
+      : mine.length ? `It ended your last run and wears your ${mine.join(' and ')}. Win to take ${mine.length > 1 ? 'one' : 'it'} back.`
       : e.goal === 'survive' ? 'You win if you are still driving when the clock stops. Only what you wreck can be taken.'
       : e.goal === 'heist' ? `${INTRO.courier} If it gets away, you drive on with nothing.`
       : e.freeForAll ? 'They fight each other as well as you.'
       : e.foes.some((f) => f.id === 'welder') ? INTRO.welder
-      : e.foes.length === 1 ? INTRO[e.foes[0]!.id]
-      : fight >= RUN.pairsFrom ? 'They work together, two attacking at once.' : 'They work together, but attack one at a time.';
+      : e.foes.length === 1 ? `${INTRO[e.foes[0]!.id]}${temper ? ` ${TEMPERS[temper].name}: ${lower(TEMPERS[temper].note)}` : ''}`
+      : fight >= RUN.pairsFrom ? 'They work together, two attacking at once.' : 'They work together, but attack one at a time while the other comes round your side.';
     $('stop-go').textContent = 'Fight';
     this.hooks.show(r.loadout.fittings, null);
   }

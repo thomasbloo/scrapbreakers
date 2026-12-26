@@ -1,12 +1,14 @@
 import {
   GOALS, THIEF, type Goal,
-  ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, CANNON, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
+  ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, CANNON, DRIVE, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
   type PlayerRigId, type RigDef,
 } from '../config/tuning';
 import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, SWITCH, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ZonePhase, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
 import { MOD_RULES, type ModId } from '../config/mods';
 import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, isArmed, isOutside, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { makeController, steerClear, type Controller, type Target } from './ai';
+import { MIND, TEMPERS, type Temper } from '../config/tempers';
+import { Mind, MindAI } from './mind';
 import { idleAction, idleCommand, stepDrive, type ActionInput, type Command } from './drive';
 import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from './math';
 import { MOUNT_YAW, PhysicsWorld, mountOffset, type Contact } from './physics';
@@ -66,7 +68,8 @@ export type SimEvent =
   | { type: 'mine'; at: Vec2 }
   | { type: 'blast'; at: Vec2 }
   | { type: 'arc'; from: Vec2; to: Vec2 }
-  | { type: 'boost'; robot: number }
+  /** `drifted`: it came out of a slide, and runs longer for it. */
+  | { type: 'boost'; robot: number; drifted?: boolean }
   | { type: 'shot'; robot: number; from: Vec2; heading: number; aimed: boolean }
   | { type: 'shotEnd'; point: Vec2; wall: boolean }
   | { type: 'reload'; robot: number }
@@ -85,6 +88,8 @@ export type SimEvent =
   | { type: 'switch'; index: number; by: number }
   /** A lost part is back on. */
   | { type: 'partBack'; robot: number; part: PartId; at: Vec2 }
+  /** Hurt or disarmed, an opponent changes how it drives. */
+  | { type: 'mood'; robot: number; mood: 'reckless' | 'guarded' }
   | { type: 'ko'; robot: number }
   | { type: 'result'; result: DuelResult };
 
@@ -125,7 +130,7 @@ export interface DuelResult {
 export type Phase = 'countdown' | 'fight' | 'ko' | 'over';
 
 /** One opponent as an encounter describes it. Its parts are always breakable. */
-export interface EnemySpec { id: EnemyId; parts: Fitting[]; hp: number; stolen?: readonly Mount[] }
+export interface EnemySpec { id: EnemyId; parts: Fitting[]; hp: number; stolen?: readonly Mount[]; temper?: Temper; /** What it knows of your dodging from before. */ habit?: number }
 
 export interface DuelOptions {
   seed?: number;
@@ -137,6 +142,7 @@ export interface DuelOptions {
   /** Which gear the enemy brings. Defaults to its first loadout. */
   enemyParts?: Fitting[];
   enemyHp?: number;
+  temper?: Temper;
   playerHp?: number;
   /** Everything on the player's rig. Defaults to its stock gear. */
   playerFittings?: Fitting[];
@@ -223,7 +229,7 @@ export class Duel {
     const foeId = options.enemyRig ?? 'rammer';
     const specs: EnemySpec[] = options.enemies ?? [{
       id: foeId, hp: options.enemyHp ?? RIGS[foeId].hp,
-      parts: options.salvage ? options.enemyParts ?? ENEMY_LOADOUTS[foeId][0]! : [],
+      parts: options.salvage ? options.enemyParts ?? ENEMY_LOADOUTS[foeId][0]! : [], temper: options.temper,
     }];
     this.freeForAll = !!options.freeForAll && specs.length > 1;
     this.extraTime = -(options.hurry ?? 0) + CROWD.extraTime * (specs.length - 1) + (specs.some((e) => BOSSES.includes(e.id)) ? CROWD.bossTime : 0);
@@ -244,17 +250,21 @@ export class Duel {
     this.robots = [
       make(fitRig(playerRig, gear), 0, { x: -X, z: 0 }, gear, options.wear ? 'own' : 'none'),
       ...specs.map((e, i) => make({
-        ...RIGS[e.id], hp: e.hp, name: `${e.stolen ? 'Rival ' : ''}${RIGS[e.id].name}`, spikes: RIGS[e.id].spikes || e.parts.some((f) => f.part === 'spikes'),
+        ...RIGS[e.id], hp: e.hp, name: `${e.stolen ? 'Rival ' : e.temper ? `${TEMPERS[e.temper].name} ` : ''}${RIGS[e.id].name}`, spikes: RIGS[e.id].spikes || e.parts.some((f) => f.part === 'spikes'),
       }, i + 1, spots[i]!, e.parts, 'loot')),
     ];
     this.built = this.robots[0]!.rig;
     this.drivers = this.robots.map((r, i) => {
       if (i === 0) return null;
+      const spec = specs[i - 1]!;
+      // Its own dice, so a temper never changes what the rest of the fight rolls.
+      r.mind = new Mind(spec.temper ?? null, makeRng((options.seed ?? 1) * 31 + i * 977));
+      r.mind.habit = spec.habit ?? 0;
       if (i === 1 && options.enemy) return options.enemy;
-      r.stolen = specs[i - 1]!.stolen ?? [];
+      r.stolen = spec.stolen ?? [];
       const own = ENEMY_LOADOUTS[r.rig.id as EnemyId][0]!.map((f) => f.part);
       const slot = r.actions.findIndex((a) => a.part && r.stolen.includes(a.part.mount) && !own.includes(a.part.part));
-      return slot < 0 ? makeController(r) : new ThiefAI(makeController(r), slot);
+      return new MindAI(slot < 0 ? makeController(r) : new ThiefAI(makeController(r), slot));
     });
     // Rivals start on each other, so a free-for-all is not a gang.
     this.focus = this.robots.map((_, i) => ({ on: this.freeForAll && i > 0 ? (i % specs.length) + 1 : 0, age: 0 }));
@@ -294,7 +304,12 @@ export class Duel {
     }
     if (busy >= this.attackers) return false;
     self.attackGranted = this.time;
+    self.mind?.commit();
     return true;
+  }
+
+  announce(self: Robot, mood: 'reckless' | 'guarded'): void {
+    this.events.push({ type: 'mood', robot: self.index, mood });
   }
 
   /** Nothing solid between two points. */
@@ -367,7 +382,10 @@ export class Duel {
       before[r.index] = world;
     }
     this.physics.step();
-    for (const r of playing) r.readBody();
+    for (const r of playing) {
+      r.readBody();
+      this.trackSlide(r, dt);
+    }
 
     for (const [i, a] of playing.entries()) for (const b of playing.slice(i + 1)) this.resolveHullContact(a, b, before, live, dt);
     for (const r of playing) this.resolveWallContact(r, before[r.index]!, live);
@@ -419,6 +437,7 @@ export class Duel {
     const down = (v: number) => Math.max(0, v - dt);
     r.boostLeft = down(r.boostLeft);
     r.boostCooldown = down(r.boostCooldown);
+    r.glide = down(r.glide);
     r.stagger = down(r.stagger);
     r.boostBuffer = down(r.boostBuffer);
     r.wallCooldown = down(r.wallCooldown);
@@ -434,7 +453,11 @@ export class Duel {
         if (p.reload === 0) p.ammo = CANNON.magazine;
       }
     }
-    if (r.wasBoosting && !r.boosting) this.dropMine(r);
+    if (r.wasBoosting && !r.boosting) {
+      this.dropMine(r);
+      // Cut short by something solid, there is nothing left to run out.
+      if (this.time - r.lastImpactAt > 0.1) r.glide = r.rig.boost.glide ?? 0;
+    }
     r.wasBoosting = r.boosting;
   }
 
@@ -446,9 +469,12 @@ export class Duel {
 
     if (r.boostBuffer > 0 && r.boostCooldown <= 1e-6) {
       r.boostBuffer = 0;
-      r.boostLeft = r.rig.boost.duration;
+      const drifted = r.drift > DRIVE.driftTime;
+      r.boostLeft = r.rig.boost.duration * (drifted ? DRIVE.driftBoost : 1);
       r.boostCooldown = r.rig.boost.cooldown;
-      this.events.push({ type: 'boost', robot: r.index });
+      // Noted at once: something solid may cut it short within this very step.
+      r.wasBoosting = true;
+      this.events.push({ type: 'boost', robot: r.index, ...(drifted && { drifted }) });
     }
 
     const inputs: ActionInput[] = [cmd, cmd.second ?? idleAction()];
@@ -654,14 +680,26 @@ export class Duel {
     );
   }
 
+  private trackSlide(r: Robot, dt: number): void {
+    const f = forward(r.heading);
+    const side = Math.abs(r.vel.x * f.z - r.vel.z * f.x);
+    const sliding = side > DRIVE.driftAt && r.stagger <= 0 && !r.boosting && !!r.rig.handling;
+    // A moment to hit the button after the tyres bite again.
+    r.drift = sliding ? Math.min(0.5, r.drift + dt) : r.drift > DRIVE.driftTime ? Math.min(r.drift, DRIVE.driftTime + 0.12) - dt : 0;
+  }
+
   private resolveWallContact(r: Robot, before: Vec2, live: boolean): void {
     const c = this.physics.wallContact(r.hull);
+    r.scrape = null;
     if (!c) {
       r.wall = null;
       r.wallArmed = true;
       return;
     }
     r.wall = c.distance <= CONTACT.release ? { x: -c.normal.x, z: -c.normal.z } : null;
+    const f = forward(r.heading);
+    const along = Math.abs(r.vel.x * c.normal.z - r.vel.z * c.normal.x);
+    if (r.wall && along > 3 && f.x * c.normal.x + f.z * c.normal.z > -0.1 && !r.dead) r.scrape = { speed: along, at: c.point };
     if (c.distance > CONTACT.touch || !r.wallArmed) return;
     r.wallArmed = false;
     if (r.wallCooldown > 0) return;
@@ -1338,6 +1376,8 @@ export class Duel {
       if (source === 0) this.bestImpact = { damage: hit.damage, speed };
     }
     this.events.push({ type: 'hit', hit });
+    const by = source !== null && target.index === 0 ? this.robots[source]!.mind : null;
+    if (by && hit.damage >= MIND.gloatFor) by.pleased = this.time;
     if (extra.part) this.checkPart(target, extra.part, source);
     if (target.index === 0) for (const p of target.parts) this.checkPart(target, p, source);
     if (weapon === 'wall' && target.index > 0 && target.dead && this.mods.has('flywheel') && !target.fallen) {

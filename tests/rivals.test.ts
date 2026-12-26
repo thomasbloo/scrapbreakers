@@ -3,7 +3,7 @@ import { STOCK, type Fitting, type Mount } from '../src/config/parts';
 import { RUN } from '../src/config/run';
 import { BOSSES, PLAYER_RIGS, RIGS, THIEF, type EnemyId } from '../src/config/tuning';
 import { encounterName, encountersFor, specsFor } from '../src/run/encounters';
-import { makeRival, rivalFight } from '../src/run/rival';
+import { lesson, makeRival, rematchNote, rivalFight } from '../src/run/rival';
 import { Run } from '../src/run/run';
 import { SaveFile, type Store } from '../src/run/save';
 import { Duel } from '../src/sim/duel';
@@ -43,10 +43,11 @@ describe('rivals who come back', () => {
       const rival = makeRival(id, FULL, null)!;
       for (let fight = 1; fight <= 9; fight++) {
         const base = encountersFor(5, fight);
-        const now = encountersFor(5, fight, 0, rival);
+        const now = encountersFor(5, fight, 0, [rival]);
         if (fight !== rivalFight(rival)) expect(now).toEqual(base);
         else {
-          expect(now.at(-1)!.foes).toEqual([{ id, parts: rival.parts, stolen: rival.stolen }]);
+          expect(now.at(-1)!.foes).toMatchObject([{ id, parts: rival.parts, stolen: rival.stolen }]);
+          expect(now.at(-1)!.foes).toHaveLength(1);
           expect(now.at(-1)!.tier).toBe(base.at(-1)!.tier);
           expect(encounterName(now.at(-1)!)).toBe(`Rival ${RIGS[id].name}`);
           expect(now.slice(0, -1)).toEqual(base.slice(0, -1));
@@ -70,6 +71,37 @@ describe('rivals who come back', () => {
     expect(file.loadRun()).toEqual(next.state);
     file.setRival(null);
     expect(file.loadRecord().rival).toBeNull();
+  });
+
+  it('beaten once, they come back a last time without your parts and wiser', () => {
+    const file = new SaveFile(store());
+    const rival = makeRival('rammer', FULL, null)!;
+    let r = Run.start('gladiator', 4, 0, rival);
+    r = new Run({ ...r.state, fight: 3, options: encountersFor(4, 3, 0, [rival]), picked: 1 });
+    expect(r.facingRival && !r.facingRematch).toBe(true);
+    const again = r.rematch({ won: true, hp: 50, time: 20, parts: [], how: 'blade', habit: 0.8 })!;
+    expect(again).toMatchObject({ id: 'rammer', stolen: [], scar: 'blade' });
+    expect(r.rematch({ won: false, hp: 0, time: 20, parts: [], how: 'blade' })).toBeNull();
+    file.setRematch(again);
+    expect(file.loadRecord().rematch).toEqual(again);
+    expect(rematchNote(again)).toMatch(/your blade.*knows your dodge/);
+
+    // It waits further on, so a fresh rival can still have the first fork.
+    const both = [makeRival('mauler', FULL, null)!, again];
+    expect(encountersFor(4, RUN.rivalFight, 0, both).at(-1)!.foes[0]!.id).toBe('mauler');
+    const last = encountersFor(4, RUN.rematchFight, 0, both).at(-1)!;
+    expect(last.foes).toMatchObject([{ id: 'rammer', temper: 'wary', scar: 'blade' }]);
+    const next = new Run({ ...r.state, fight: 5, options: encountersFor(4, 5, 0, both), picked: 1, rival: both[0], rematch: again });
+    expect(next.facingRematch).toBe(true);
+    expect(next.rematch({ won: true, hp: 50, time: 20, parts: [], how: 'saw' })).toBeNull();
+    file.saveRun(next.state);
+    expect(file.loadRun()).toEqual(next.state);
+    const duel = new Duel('gladiator', { countdown: 0, enemies: specsFor(last, 5) });
+    expect(duel.foe.mind!.habit).toBeCloseTo(0.68);
+  });
+
+  it('draw a different lesson from a gun, a blade and a wall', () => {
+    expect([lesson('cannon'), lesson('blade'), lesson('wall')]).toEqual(['hasty', 'wary', 'patient']);
   });
 
   const arena = (gear: Fitting, from: EnemyId = 'rammer') => {

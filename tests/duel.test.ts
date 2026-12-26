@@ -12,12 +12,15 @@ const WEST = -Math.PI / 2;
 beforeAll(initPhysics);
 
 describe('driving', () => {
-  it.each(PLAYER_RIGS)('%s reaches cruise near 0.65 s and coasts to rest near 0.45 s', (rig) => {
+  it.each(PLAYER_RIGS)('%s takes its own time to reach cruise and to coast to rest', (rig) => {
+    const { cruise, coast } = RIGS[rig].handling!;
     const { duel } = setup(rig, [7, 9, 0]);
     place(duel, 0, -10, 0, EAST);
-    run(duel, 0.68, { move: { x: 1, z: 0 } });
+    run(duel, cruise * 0.7, { move: { x: 1, z: 0 } });
+    expect(duel.player.speed).toBeLessThan(RIGS[rig].maxSpeed * 0.8);
+    run(duel, cruise * 0.3 + 0.03, { move: { x: 1, z: 0 } });
     expect(duel.player.speed).toBeCloseTo(RIGS[rig].maxSpeed, 0);
-    run(duel, 0.48);
+    run(duel, coast + 0.03);
     expect(duel.player.speed).toBeLessThan(0.3);
   });
 
@@ -30,14 +33,71 @@ describe('driving', () => {
     expect(duel.player.vel.x).toBeLessThan(-5);
   });
 
+  it('the Juggernaut is slow off the line and rolls on, the Gunner darts', () => {
+    const [heavy, light] = [RIGS.juggernaut.handling!, RIGS.gunner.handling!];
+    expect(heavy.cruise).toBeGreaterThan(light.cruise * 1.6);
+    expect(heavy.coast).toBeGreaterThan(light.coast * 1.6);
+  });
+
+  it('a hard turn at speed steps out and then bites, and less so with extra grip', () => {
+    const slide = (loose: number) => {
+      const { duel } = setup('gladiator', [13, 9, 0]);
+      duel.player.loose = loose;
+      place(duel, 0, -9, 4, EAST);
+      run(duel, 0.8, { move: { x: 1, z: 0 } });
+      let drifted = 0;
+      run(duel, 1, () => {
+        if (duel.player.drift > 0) drifted++;
+        return { move: { x: 0, z: -1 } };
+      });
+      return { drifted, sideways: Math.abs(duel.player.vel.x), wide: duel.player.pos.x };
+    };
+    const [free, grippy] = [slide(1), slide(0)];
+    expect(free.drifted).toBeGreaterThan(grippy.drifted);
+    expect(free.wide).toBeGreaterThan(grippy.wide + 0.4);
+    expect(free.sideways).toBeLessThan(0.5);
+  });
+
+  it('a boost out of a slide runs longer', () => {
+    const { duel } = setup('gladiator', [13, 9, 0]);
+    place(duel, 0, -9, 4, EAST);
+    run(duel, 0.8, { move: { x: 1, z: 0 } });
+    run(duel, 0.32, { move: { x: 0, z: -1 } });
+    const [e] = run(duel, 0.05, { move: { x: 0, z: -1 }, boost: true }).filter((x) => x.type === 'boost');
+    expect(e).toMatchObject({ drifted: true });
+    expect(duel.player.boostLeft).toBeGreaterThan(RIGS.gladiator.boost.duration - 0.04);
+  });
+
+  it.each(PLAYER_RIGS)('%s runs along a wall it meets at a shallow angle and stops at one it meets square', (rig) => {
+    const against = (deg: number) => {
+      const { duel } = setup(rig, [-12, -9, 0]);
+      const h = Math.PI / 2 - (deg * Math.PI) / 180;
+      place(duel, 0, -9, 8, h);
+      run(duel, 1.1, { move: { x: Math.sin(h), z: Math.cos(h) } });
+      return duel.player;
+    };
+    expect(against(35).speed).toBeGreaterThan(RIGS[rig].maxSpeed * 0.85);
+    expect(against(35).hp).toBe(RIGS[rig].hp);
+    expect(against(80).speed).toBeLessThan(1);
+  });
+
+  it('a boost with the nose already on a wall still counts as one, and leaves its mine', () => {
+    const { duel } = setup('magpie', [-12, -9, 0]);
+    place(duel, 0, 14.9 - RIGS.magpie.half.z, 0, EAST);
+    run(duel, 0.3, { boost: true, move: { x: 1, z: 0 } });
+    expect(duel.mines).toHaveLength(1);
+  });
+
   it('boost lunges at 1.8x cruise, then waits out its cooldown', () => {
     const { duel } = setup('gladiator', [7, 9, 0]);
     place(duel, 0, -12, 0, EAST);
     const first = run(duel, 0.1, { boost: true });
     expect(first.filter((e) => e.type === 'boost' && e.robot === 0)).toHaveLength(1);
-    expect(duel.player.speed).toBeCloseTo(18, 0);
+    expect(duel.player.speed).toBeGreaterThan(18);
+    expect(duel.player.speed).toBeLessThan(18 * 1.13);
     const mash = run(duel, 2.2, { boost: true });
     expect(mash.filter((e) => e.type === 'boost' && e.robot === 0)).toHaveLength(0);
+    expect(duel.player.pos.x).toBeGreaterThan(-12 + 18 * RIGS.gladiator.boost.duration - 0.3);
     const later = run(duel, 0.3, { boost: true });
     expect(later.filter((e) => e.type === 'boost' && e.robot === 0)).toHaveLength(1);
   });

@@ -4,6 +4,7 @@ import { MOD_IDS } from '../config/mods';
 import { PARTS, SLOTS, type PartId } from '../config/parts';
 import { RUN } from '../config/run';
 import { GOALS, PLAYER_RIGS, RIGS, type PlayerRigId } from '../config/tuning';
+import { TEMPERS } from '../config/tempers';
 import type { Rival } from './rival';
 import type { RunState } from './run';
 
@@ -18,6 +19,8 @@ export interface Record {
   level: number;
   /** Whoever ended the last run, until it is beaten. */
   rival: Rival | null;
+  /** Beaten once, and back for a last try. */
+  rematch: Rival | null;
 }
 
 const RUN_KEY = 'scrapbreakers.run';
@@ -33,7 +36,8 @@ export const beats = (a: Score, b: Score | null): boolean => {
 const isPart = (p: unknown): p is PartId => typeof p === 'string' && p in PARTS;
 
 const soundRival = (r: Rival | null | undefined): r is Rival => !!r && r.id in RIGS && Array.isArray(r.stolen) && r.stolen.every((m) => SLOTS.includes(m))
-  && Array.isArray(r.parts) && r.parts.every((f) => isPart(f.part) && SLOTS.includes(f.mount)) && Number.isInteger(r.wins);
+  && Array.isArray(r.parts) && r.parts.every((f) => isPart(f.part) && SLOTS.includes(f.mount)) && Number.isInteger(r.wins)
+  && (r.scar === undefined || typeof r.scar === 'string') && (r.habit === undefined || (Number.isFinite(r.habit) && Math.abs(r.habit) <= 1));
 
 /** A save from an older build, or a damaged one, must never break the menu. */
 function sound(s: RunState): boolean {
@@ -45,10 +49,10 @@ function sound(s: RunState): boolean {
     && (l.broken === undefined || l.broken.every((f) => isPart(f.part) && SLOTS.includes(f.mount)))
     && l.spares.every(isPart) && l.fittings.every((f) => isPart(f.part) && SLOTS.includes(f.mount))
     && s.mods.every((m) => MOD_IDS.includes(m)) && s.modOffers.every((m) => MOD_IDS.includes(m))
-    && !!s.options[s.picked] && s.options.every((e) => ARENA_IDS.includes(e.arena) && (!e.goal || e.goal in GOALS) && e.foes.length > 0 && e.foes.every((f) => f.id in RIGS && f.parts.every((p) => isPart(p.part))))
+    && !!s.options[s.picked] && s.options.every((e) => ARENA_IDS.includes(e.arena) && (!e.goal || e.goal in GOALS) && e.foes.length > 0 && e.foes.every((f) => f.id in RIGS && f.parts.every((p) => isPart(p.part)) && (!f.temper || f.temper in TEMPERS)))
     && s.offers.every((o) => (o.kind !== 'part' && o.kind !== 'mend') || isPart(o.part))
     && (s.level === undefined || (Number.isInteger(s.level) && s.level >= 0 && s.level <= TOP_LEVEL))
-    && (!s.rival || soundRival(s.rival))
+    && (!s.rival || soundRival(s.rival)) && (!s.rematch || soundRival(s.rematch))
     && (s.trail === undefined || Array.isArray(s.trail))
     && (s.phase !== 'shop' || (!!s.shop && s.shop.parts.every((p) => p === null || isPart(p))));
 }
@@ -97,7 +101,7 @@ export class SaveFile {
     const best = fine ? b : null;
     // A record from before levels existed still shows that the boss fell.
     const level = Number.isInteger(r?.level) ? Math.min(TOP_LEVEL, Math.max(0, r!.level!)) : best && best.wins >= RUN.boss ? 1 : 0;
-    return { best, discovered: Array.isArray(r?.discovered) ? r.discovered.filter(isPart) : [], level, rival: soundRival(r?.rival) ? r.rival : null };
+    return { best, discovered: Array.isArray(r?.discovered) ? r.discovered.filter(isPart) : [], level, rival: soundRival(r?.rival) ? r.rival : null, rematch: soundRival(r?.rematch) ? r.rematch : null };
   }
 
   /** Note a finished run and what it owned. Returns whether it is a new best. */
@@ -118,9 +122,13 @@ export class SaveFile {
   }
 
   /** Remember who won, or forget them once beaten. */
-  setRival(rival: Rival | null): void {
+  setRival(rival: Rival | null): void { this.keep('rival', rival); }
+
+  setRematch(rematch: Rival | null): void { this.keep('rematch', rematch); }
+
+  private keep(key: 'rival' | 'rematch', who: Rival | null): void {
     const old = this.loadRecord();
-    if (rival || old.rival) this.write(RECORD_KEY, { ...old, rival });
+    if (who || old[key]) this.write(RECORD_KEY, { ...old, [key]: who });
   }
 
   discover(parts: PartId[]): void {

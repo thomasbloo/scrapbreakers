@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Vec2 } from '../sim/math';
 
 const SPARKS = 140;
-const PUFFS = 150;
+const PUFFS = 320;
 const DEBRIS = 36;
 const SHOTS = 20;
 const MINES = 6;

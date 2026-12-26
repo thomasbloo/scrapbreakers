@@ -31,7 +31,7 @@ export const RUN = {
   championEvery: 5,
   maxFoes: 3,
   /** A rival from your last run waits at this fork unless it is a boss. It keeps this many of your parts. */
-  rivalFight: 3, rivalParts: 2, rivalHp: 1.1, rivalMinHp: 190,
+  rivalFight: 3, rematchFight: 5, rivalParts: 2, rivalHp: 1.1, rivalMinHp: 190,
   /** Endless: how often the second road is a fight with a clock. */
   goalChance: 0.35,
   /** Those you must hold out against are built to outlast the clock. */

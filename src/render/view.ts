@@ -13,6 +13,7 @@ import { insideMargin } from '../sim/rules';
 import { buildArena, type Arena } from './arena';
 import { Effects } from './effects';
 import { ARM, FLAIL_REACH, PAINT, buildRobot, type PartModel, type RobotModel } from './models';
+import { TyreMarks } from './marks';
 import { buildLayout, type Layout } from './layout';
 import { blobTexture, buildAimLine, buildChevrons, buildCone, buildFlameFan, buildHurtFan, buildSawFan, buildShoveFan, buildSlashFan, buildWhirlRing } from './overlays';
 
@@ -29,6 +30,14 @@ interface Actor {
   marker: THREE.Group;
   flash: number;
   kick: Vec2;
+  /** Body on its springs: angles, and how fast they change. */
+  lean: { x: number; z: number; vx: number; vz: number };
+  /** Smoothed forward speed, to tell speeding up from slowing down. */
+  pace: number;
+  dust: number;
+  /** Time to the next exhaust puff, and which pipe it comes from. */
+  exhaust: number;
+  pipe: number;
   spin: number;
   /** Eased pose of each arm, by part index. */
   arms: { angle: number; reach: number }[];
@@ -45,6 +54,7 @@ export interface ScreenPoint { x: number; y: number; onScreen: boolean }
 export class View {
   readonly renderer: THREE.WebGLRenderer;
   readonly effects = new Effects();
+  private marks = new TyreMarks();
   reducedMotion = false;
 
   private scene = new THREE.Scene();
@@ -76,6 +86,8 @@ export class View {
   private distance = INTRO_DISTANCE;
   private look = { x: 0, z: 0 };
   private shake = 0;
+  /** How far the picture draws back during a boost. */
+  private rush = 0;
   private clock = 0;
   private width = 1;
   private height = 1;
@@ -101,7 +113,7 @@ export class View {
     this.scene.add(rim);
 
     this.arena = buildArena();
-    this.scene.add(this.arena.group, this.effects.group,
+    this.scene.add(this.arena.group, this.effects.group, this.marks.mesh,
       ...this.overlays().map((o) => o.mesh));
     this.showcaseShadow = this.makeBlob(3.4, 3.8);
     this.scene.add(this.showcaseShadow);
@@ -199,6 +211,8 @@ export class View {
     this.effects.clear();
     this.hurtLife = 0;
     this.shake = 0;
+    this.rush = 0;
+    this.marks.clear();
     this.focus = { x: 0, z: 0 };
     this.look = { x: 0, z: 0 };
     this.distance = INTRO_DISTANCE;
@@ -213,7 +227,7 @@ export class View {
       const marker = r.index > 0 ? enemyMarker(crowded) : playerMarker();
       this.scene.add(model.root, shadow, marker);
       return {
-        model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, spin: 0,
+        model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, lean: { x: 0, z: 0, vx: 0, vz: 0 }, pace: 0, dust: 0, exhaust: 0, pipe: 0, spin: 0,
         arms: model.parts.map(({ fitting: f }) => ({ angle: chained(f.part) ? MOUNT_YAW[f.mount] : armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
         bar: marker.getObjectByName('fill') as THREE.Mesh | undefined ?? null,
       };
@@ -340,10 +354,13 @@ export class View {
           const r = duel.robots[e.robot]!;
           const f = forward(r.heading);
           fx.dust({ x: r.pos.x - f.x * 1.2, z: r.pos.z - f.z * 1.2 }, { x: -f.x, z: -f.z }, 8);
+          if (e.robot === 0) bump(0.3);
+          // Out of a slide it burns blue, so the longer run is seen as well as felt.
+          if (e.drifted) fx.ring({ x: r.pos.x - f.x * 1.3, z: r.pos.z - f.z * 1.3 }, 2.2, 0.3, 0x8fd8ff);
           // A burst on the very first frame, so the press is felt at once.
           for (let i = 0; i < 6; i++) {
             fx.puff(r.pos.x - f.x * 1.4, 0.75, r.pos.z - f.z * 1.4, {
-              color: i % 2 ? 0xffe2a0 : 0xff7a1f, size: 0.9, life: 0.2, alpha: 0.95, grow: 1.8,
+              color: e.drifted ? (i % 2 ? 0xe4f8ff : 0x59b8ff) : i % 2 ? 0xffe2a0 : 0xff7a1f, size: 0.9, life: 0.2, alpha: 0.95, grow: 1.8,
               vx: -f.x * (3 + i), vz: -f.z * (3 + i),
             });
           }
@@ -415,6 +432,7 @@ export class View {
       this.beaconPulse = MOD_RULES.decoyTime / 6;
       this.effects.ring(beacon.pos, 2, 0.45, 0xb98cff);
     }
+    this.marks.update(this.clock);
     this.layout?.update(duel, this.clock, dt, this.effects);
     this.effects.update(dt);
     this.arena.setZone(duel.zone, duel.time >= duel.overtimeAt && duel.phase !== 'countdown', this.clock);
@@ -453,8 +471,11 @@ export class View {
     const kickSide = a.kick.x * f.z - a.kick.z * f.x;
     const motion = this.reducedMotion ? 0.4 : 1;
     const rev = r.intent === 'telegraph' || r.intent === 'locked' || r.intent === 'windup' || r.intent === 'suck' || r.intent === 'ignite' || r.intent === 'spinwarn' || r.intent === 'swingwarn' || r.intent === 'pullwarn' ? Math.sin(this.clock * 70) * 0.025 * motion : 0;
-    model.body.rotation.x = (kickAlong * 0.22 - (r.boosting ? 0.07 : 0)) * motion + rev;
-    model.body.rotation.z = (-kickSide * 0.25 + clamp(r.omega * along * 0.0016, -0.06, 0.06)) * motion;
+    this.leanBody(a, r, along, dt);
+    model.body.rotation.x = (kickAlong * 0.22 + a.lean.x) * motion + rev;
+    model.body.rotation.z = (-kickSide * 0.25 + a.lean.z) * motion;
+    this.scuff(a, r, at, f, along, dt);
+    this.smokeTrail(a, r, at, f, along, dt);
     model.body.position.y = rev;
 
     a.flash = Math.max(0, a.flash - dt * 9);
@@ -479,7 +500,6 @@ export class View {
         for (const e of model.exhausts) {
           const p = world(e);
           fx.puff(p.x, 0.75, p.z, { color: r.index ? 0xff5a26 : 0xffb13d, size: 0.62, life: 0.24, vx: -f.x * 3, vz: -f.z * 3, alpha: 0.85, grow: 0.4 });
-          fx.puff(p.x, 0.7, p.z, { color: 0x8d8a85, size: 0.5, life: 0.55, vx: -f.x * 1.5, vz: -f.z * 1.5, vy: 0.6, alpha: 0.3, grow: 2.4 });
         }
       } else if (r.intent === 'recover' || r.intent === 'reload') {
         a.smoke = 0.07;
@@ -490,6 +510,87 @@ export class View {
       } else {
         a.smoke = 0.05;
       }
+    }
+  }
+
+  /** Weight on springs: out of the turn, back under power, nose down under braking. Light machines snap, heavy ones roll. */
+  private leanBody(a: Actor, r: Robot, along: number, dt: number): void {
+    if (dt <= 0) return;
+    const push = clamp((along - a.pace) * 9, -22, 22);
+    a.pace += (along - a.pace) * (1 - Math.exp(-9 * dt));
+    const want = {
+      x: r.dead ? 0 : r.boosting ? -0.13 : clamp(-push * 0.0055, -0.1, 0.1),
+      z: r.dead ? 0 : clamp(r.omega * along * 0.0034, -0.14, 0.14),
+    };
+    const stiff = 2600 / (r.rig.mass + 4);
+    const damp = 1.05 * Math.sqrt(stiff);
+    // Small steps keep the springs steady when frames are slow.
+    for (let left = Math.min(dt, 0.05); left > 0; left -= 1 / 120) {
+      const h = Math.min(left, 1 / 120);
+      const l = a.lean;
+      l.vx += ((want.x - l.x) * stiff - l.vx * damp) * h;
+      l.vz += ((want.z - l.z) * stiff - l.vz * damp) * h;
+      l.x += l.vx * h;
+      l.z += l.vz * h;
+    }
+  }
+
+  /** Exhaust left hanging where the machine has been: a haze at speed, more under power, a thick plume on a boost. */
+  private smokeTrail(a: Actor, r: Robot, at: Vec2, f: Vec2, along: number, dt: number): void {
+    const pace = clamp(along / r.rig.maxSpeed, 0, 1);
+    if (dt <= 0 || r.dead || r.stun > 0 || (pace < 0.12 && !r.boosting)) return;
+    // Boost speed runs out for a moment afterwards, and the plume thins out with it.
+    const surge = r.boosting ? 1 : clamp(along / r.rig.maxSpeed - 1, 0, 0.8);
+    const power = clamp((along - a.pace) / 2.5, 0, 1);
+    const every = (surge > 0.05 ? 0.014 : 0.085 - 0.04 * Math.max(pace, power)) / this.effects.density;
+    a.exhaust -= dt;
+    // Several at once when frames are slow, spread along the way it came, so the trail never breaks up.
+    for (let n = 0; a.exhaust <= 0 && n < 6; n++) {
+      a.exhaust += every;
+      const e = a.model.exhausts[a.pipe++ % a.model.exhausts.length]!;
+      const back = Math.random() * dt;
+      const x = at.x + f.x * e.z + f.z * e.x - r.vel.x * back;
+      const z = at.z + f.z * e.z - f.x * e.x - r.vel.z * back;
+      const drift = 0.5 + surge * 1.6;
+      this.effects.puff(x, 0.7, z, {
+        // Pale against the grey floor. A boost burns rich, so soot goes through the white.
+        color: surge > 0.05 ? (a.pipe % 4 ? 0xf1ede5 : 0x4d4a47) : power > 0.35 && a.pipe % 2 ? 0x5e5b57 : 0xe4e0d8,
+        size: 0.42 + pace * 0.12 + surge * 0.4 + Math.random() * 0.14, grow: 2.5 + surge * 0.5,
+        life: 0.5 + pace * 0.25 + surge * 0.5 + Math.random() * 0.2, alpha: 0.4 + power * 0.1 + surge * 0.22,
+        vx: -f.x * drift + (Math.random() - 0.5) * (0.5 + surge), vz: -f.z * drift + (Math.random() - 0.5) * (0.5 + surge), vy: 0.55 + Math.random() * 0.5,
+      });
+    }
+    a.exhaust = Math.max(a.exhaust, 0);
+  }
+
+  /** Rubber, dust and wall sparks: what the wheels are doing, written on the floor. */
+  private scuff(a: Actor, r: Robot, at: Vec2, f: Vec2, along: number, dt: number): void {
+    if (dt <= 0) return;
+    const side = r.vel.x * f.z - r.vel.z * f.x;
+    const sliding = clamp((Math.abs(side) - 1.2) / 3.5, 0, 1);
+    const braking = !r.boosting && along - a.pace < -1.6 && Math.abs(along) > 1 ? 0.55 : 0;
+    const spinning = r.boosting || (along > 0.5 && along < r.rig.maxSpeed * 0.7 && along - a.pace > 1.3) ? 0.45 : 0;
+    const dark = r.slip ? 0 : Math.max(sliding, braking, spinning);
+    const width = a.model.wheelRadius * 0.75;
+    a.model.wheels.forEach((w, i) => {
+      // Power goes through the back wheels. A slide takes all four.
+      const ink = w.front ? Math.max(sliding * 0.7, braking) : dark;
+      const p = w.mesh.position;
+      this.marks.lay(r.index * 4 + i, { x: at.x + f.x * p.z + f.z * p.x, z: at.z + f.z * p.z - f.x * p.x }, width, r.slip ? 0 : ink, this.clock);
+    });
+    a.dust -= dt;
+    if (a.dust <= 0 && (sliding > 0.25 || braking)) {
+      a.dust = (this.low ? 0.09 : 0.04) / Math.max(0.5, sliding);
+      const s = Math.sign(side) || 1;
+      const back = { x: at.x - f.x * 0.8 - f.z * s * 0.6, z: at.z - f.z * 0.8 + f.x * s * 0.6 };
+      this.effects.puff(back.x, 0.2, back.z, {
+        color: 0xc4beb0, size: 0.55 + Math.random() * 0.35, life: 0.5 + Math.random() * 0.25, alpha: 0.48, grow: 2.6,
+        vx: r.vel.x * 0.25, vz: r.vel.z * 0.25, vy: 0.7,
+      });
+    }
+    if (r.scrape && Math.random() < dt * 45) {
+      const l = r.speed || 1;
+      this.effects.spark(r.scrape.at, { x: -r.vel.x / l, z: -r.vel.z / l }, 3, 4 + r.scrape.speed * 0.6, 0.5);
     }
   }
 
@@ -752,13 +853,19 @@ export class View {
     this.focus.z += (z - this.focus.z) * k;
     this.distance += ((intro ? INTRO_DISTANCE : distance) - this.distance) * (1 - Math.exp(-3.5 * dt));
 
+    // Back a little with speed and more on a boost, quick to go and slow to return.
+    const me0 = duel.player;
+    const rush = this.reducedMotion || intro ? 0 : me0.boosting ? 1.9 : clamp(me0.speed / me0.rig.maxSpeed, 0, 1) * 0.5;
+    this.rush += (rush - this.rush) * (1 - Math.exp(-(rush > this.rush ? 13 : 3) * dt));
+    const far = this.distance + this.rush;
+
     this.shake = Math.max(0, this.shake - dt * 3.2);
     const s = this.shake * this.shake * 0.55;
     const sx = Math.sin(this.clock * 61) * s;
     const sz = Math.cos(this.clock * 53) * s;
     this.camera.clearViewOffset();
     this.camera.position.set(
-      this.focus.x + sx, Math.sin(PITCH) * this.distance, this.focus.z + Math.cos(PITCH) * this.distance + sz);
+      this.focus.x + sx, Math.sin(PITCH) * far, this.focus.z + Math.cos(PITCH) * far + sz);
     this.camera.lookAt(this.focus.x + sx, 0, this.focus.z + sz);
 
     this.sun.position.set(this.focus.x - 8, 20, this.focus.z + 7);
