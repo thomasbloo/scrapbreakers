@@ -304,6 +304,11 @@ export class View {
         case 'fuse':
           fx.ring(e.at, BARREL.blast, 0.5, 0xff5030);
           break;
+        case 'switch': {
+          const s = duel.arena.switches[e.index]!;
+          fx.ring(s, 1.5, 0.3, s.zone !== undefined ? 0xff5a3c : 0xffa226);
+          break;
+        }
         case 'oilLit':
           fx.ring(e.at, 4, 0.6, 0xff7a1f);
           break;

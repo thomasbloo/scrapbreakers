@@ -2,7 +2,7 @@ import {
   ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, CANNON, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
   type PlayerRigId, type RigDef,
 } from '../config/tuning';
-import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
+import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, SWITCH, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ZonePhase, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
 import { MOD_RULES, type ModId } from '../config/mods';
 import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, isArmed, isOutside, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { makeController, steerClear, type Controller, type Target } from './ai';
@@ -80,6 +80,7 @@ export type SimEvent =
   | { type: 'overtime' }
   /** The player has no weapon left and rams with what is there. */
   | { type: 'unarmed' }
+  | { type: 'switch'; index: number; by: number }
   /** A lost part is back on. */
   | { type: 'partBack'; robot: number; part: PartId; at: Vec2 }
   | { type: 'ko'; robot: number }
@@ -168,6 +169,10 @@ export class Duel {
   readonly freeForAll: boolean;
   barrels: Barrel[];
   slicks: Slick[];
+  /** When a switch last set off each zone, and who drove over it. */
+  private fired: { at: number; by: number | null }[];
+  /** Which robots stand on each switch, so it takes a fresh visit to press it again. */
+  private standing: Set<number>[];
   /** Longer fights reach overtime later. */
   readonly extraTime: number;
 
@@ -203,6 +208,8 @@ export class Duel {
     this.barrels = this.arena.barrels.map((b) => ({ ...b, fuse: null, gone: false, by: null }));
     this.slicks = this.arena.slicks.map(() => ({ catch: 0, burn: 0, rest: 0, by: null }));
     this.zoneCycle = this.arena.zones.map(() => -1);
+    this.fired = this.arena.zones.map(() => ({ at: -Infinity, by: null }));
+    this.standing = this.arena.switches.map(() => new Set());
     this.attackers = options.attackers ?? CROWD.attackers;
 
     const foeId = options.enemyRig ?? 'rammer';
@@ -354,6 +361,7 @@ export class Duel {
     this.stepProjectiles(live, dt);
     this.stepMines(live, dt);
     this.stepBarrels(playing, before, live, dt);
+    if (live) this.stepSwitches(playing);
     if (live) this.stepZones(playing);
     this.stepSlicks(playing, live, dt);
     if (live) this.stepTracks(playing);
@@ -1162,10 +1170,44 @@ export class Duel {
     }
   }
 
-  /** Floor that hurts now or is about to, the same for every driver. */
+  zoneNow(i: number): { phase: ZonePhase; t: number } {
+    return zoneState(this.arena.zones[i]!, this.time, this.fired[i]!.at);
+  }
+
+  /** Whether driving onto a switch would do anything now. */
+  switchReady(i: number): boolean {
+    const s = this.arena.switches[i]!;
+    if (s.zone !== undefined) {
+      const { phase, t } = this.zoneNow(s.zone);
+      return phase === 'idle' && t >= 1;
+    }
+    const oil = this.slicks[s.slick!]!;
+    return oil.catch <= 0 && oil.burn <= 0 && oil.rest <= 0;
+  }
+
+  private stepSwitches(playing: Robot[]): void {
+    this.arena.switches.forEach((s, i) => {
+      for (const r of playing) {
+        const on = !r.dead && footprintGap(s, r.pos, r.heading, r.rig.half) < SWITCH.radius * 0.5;
+        const was = this.standing[i]!.has(r.index);
+        if (!on) this.standing[i]!.delete(r.index);
+        if (!on || was) continue;
+        this.standing[i]!.add(r.index);
+        if (!this.switchReady(i)) continue;
+        this.events.push({ type: 'switch', index: i, by: r.index });
+        if (s.zone !== undefined) this.fired[s.zone] = { at: this.time, by: r.index };
+        else this.lightOil(s.slick!, r.index);
+      }
+    });
+  }
+
+  /** Floor that hurts now or is about to, the same for every driver. A press on a switch takes them by surprise at first. */
   hotFloor(): Rect[] {
     return [
-      ...this.arena.zones.filter((z) => zoneState(z, this.time).phase !== 'idle'),
+      ...this.arena.zones.filter((z, i) => {
+        const { phase, t } = this.zoneNow(i);
+        return phase === 'live' || (phase === 'warn' && (!z.manual || t > SWITCH.notice));
+      }),
       ...this.arena.slicks.filter((_, i) => this.slicks[i]!.catch > 0 || this.slicks[i]!.burn > 0),
     ];
   }
@@ -1173,9 +1215,10 @@ export class Duel {
   /** Presses strike once per slam. Vents burn in fixed ticks. */
   private stepZones(playing: Robot[]): void {
     this.arena.zones.forEach((z, i) => {
-      if (zoneState(z, this.time).phase !== 'live') return;
+      if (this.zoneNow(i).phase !== 'live') return;
       const press = z.kind === 'press';
-      const cycle = Math.floor((this.time + z.offset) / (press ? PRESS : VENT).period);
+      const { at, by } = this.fired[i]!;
+      const cycle = z.manual ? at : Math.floor((this.time + z.offset) / (press ? PRESS : VENT).period);
       const first = this.zoneCycle[i] !== cycle;
       this.zoneCycle[i] = cycle;
       if (first && press) this.events.push({ type: 'slam', zone: i });
@@ -1184,7 +1227,7 @@ export class Duel {
         if (r.dead || !inRect(z, r.pos.x, r.pos.z, press ? 0.35 : 0.45)) continue;
         const f = forward(r.heading);
         if (press) {
-          this.damage(r, null, 'press', PRESS.damage, { x: r.pos.x + f.x * 0.2, z: r.pos.z + f.z * 0.2 }, { x: 0, z: 1 }, 0);
+          this.damage(r, by === r.index ? null : by, 'press', PRESS.damage, { x: r.pos.x + f.x * 0.2, z: r.pos.z + f.z * 0.2 }, { x: 0, z: 1 }, 0);
           r.boostLeft = 0;
           r.stagger = Math.max(r.stagger, PRESS.stagger);
           r.lastImpactAt = this.time;

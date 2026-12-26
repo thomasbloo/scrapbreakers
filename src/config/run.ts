@@ -48,4 +48,4 @@ export const THREAT: Record<EnemyId, number> = {
 };
 
 /** Arenas with something in them, for any fight that does not call for its own. */
-export const HAZARD_ARENAS: ArenaId[] = ['containers', 'depot', 'foundry', 'furnace', 'refinery', 'sawmill'];
+export const HAZARD_ARENAS: ArenaId[] = ['containers', 'depot', 'foundry', 'furnace', 'refinery', 'sawmill', 'switchyard'];

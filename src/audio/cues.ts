@@ -64,6 +64,7 @@ export class Cues {
         case 'flame': say('burn', of(e.robot)); break;
         case 'whirl': say('whirr', of(e.robot)); break;
         case 'mend': say('mend', e.from); break;
+        case 'switch': say('drop', duel.arena.switches[e.index]!, 1); if (e.by === 0) feel(18); break;
         case 'oilLit': say('burn', e.at); break;
         case 'mod': say('mod', e.at); break;
         case 'partBack': say('mend', e.at, 1); feel(25, 40, 25); break;
