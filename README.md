@@ -12,6 +12,7 @@ The owner picked these from a list of suggestions.
 - Each rig has its own weight: time to top speed, coasting, grip and turning.
 - Hard turns at speed slide, then bite. A boost out of a slide lasts a fifth longer and burns blue. **Extra grip** in the settings calms the slides.
 - A boost starts harder and runs out softly. Its average speed is still 1.8 times cruise.
+- Exhaust smoke from every machine: a light haze when driving, a thick plume on a boost or a charge. Low graphics thins it.
 - Tyre marks, dust, body lean on springs and a camera that draws back with speed.
 - An engine note, tyre squeal and scraping, for your own machine only.
 - A shallow touch on a wall slides along it. Only a square hit stops you.

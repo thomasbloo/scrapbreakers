@@ -35,6 +35,9 @@ interface Actor {
   /** Smoothed forward speed, to tell speeding up from slowing down. */
   pace: number;
   dust: number;
+  /** Time to the next exhaust puff, and which pipe it comes from. */
+  exhaust: number;
+  pipe: number;
   spin: number;
   /** Eased pose of each arm, by part index. */
   arms: { angle: number; reach: number }[];
@@ -224,7 +227,7 @@ export class View {
       const marker = r.index > 0 ? enemyMarker(crowded) : playerMarker();
       this.scene.add(model.root, shadow, marker);
       return {
-        model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, lean: { x: 0, z: 0, vx: 0, vz: 0 }, pace: 0, dust: 0, spin: 0,
+        model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, lean: { x: 0, z: 0, vx: 0, vz: 0 }, pace: 0, dust: 0, exhaust: 0, pipe: 0, spin: 0,
         arms: model.parts.map(({ fitting: f }) => ({ angle: chained(f.part) ? MOUNT_YAW[f.mount] : armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
         bar: marker.getObjectByName('fill') as THREE.Mesh | undefined ?? null,
       };
@@ -472,6 +475,7 @@ export class View {
     model.body.rotation.x = (kickAlong * 0.22 + a.lean.x) * motion + rev;
     model.body.rotation.z = (-kickSide * 0.25 + a.lean.z) * motion;
     this.scuff(a, r, at, f, along, dt);
+    this.smokeTrail(a, r, at, f, along, dt);
     model.body.position.y = rev;
 
     a.flash = Math.max(0, a.flash - dt * 9);
@@ -496,7 +500,6 @@ export class View {
         for (const e of model.exhausts) {
           const p = world(e);
           fx.puff(p.x, 0.75, p.z, { color: r.index ? 0xff5a26 : 0xffb13d, size: 0.62, life: 0.24, vx: -f.x * 3, vz: -f.z * 3, alpha: 0.85, grow: 0.4 });
-          fx.puff(p.x, 0.7, p.z, { color: 0x8d8a85, size: 0.5, life: 0.55, vx: -f.x * 1.5, vz: -f.z * 1.5, vy: 0.6, alpha: 0.3, grow: 2.4 });
         }
       } else if (r.intent === 'recover' || r.intent === 'reload') {
         a.smoke = 0.07;
@@ -530,6 +533,34 @@ export class View {
       l.x += l.vx * h;
       l.z += l.vz * h;
     }
+  }
+
+  /** Exhaust left hanging where the machine has been: a haze at speed, more under power, a thick plume on a boost. */
+  private smokeTrail(a: Actor, r: Robot, at: Vec2, f: Vec2, along: number, dt: number): void {
+    const pace = clamp(along / r.rig.maxSpeed, 0, 1);
+    if (dt <= 0 || r.dead || r.stun > 0 || (pace < 0.12 && !r.boosting)) return;
+    // Boost speed runs out for a moment afterwards, and the plume thins out with it.
+    const surge = r.boosting ? 1 : clamp(along / r.rig.maxSpeed - 1, 0, 0.8);
+    const power = clamp((along - a.pace) / 2.5, 0, 1);
+    const every = (surge > 0.05 ? 0.014 : 0.085 - 0.04 * Math.max(pace, power)) / this.effects.density;
+    a.exhaust -= dt;
+    // Several at once when frames are slow, spread along the way it came, so the trail never breaks up.
+    for (let n = 0; a.exhaust <= 0 && n < 6; n++) {
+      a.exhaust += every;
+      const e = a.model.exhausts[a.pipe++ % a.model.exhausts.length]!;
+      const back = Math.random() * dt;
+      const x = at.x + f.x * e.z + f.z * e.x - r.vel.x * back;
+      const z = at.z + f.z * e.z - f.x * e.x - r.vel.z * back;
+      const drift = 0.5 + surge * 1.6;
+      this.effects.puff(x, 0.7, z, {
+        // Pale against the grey floor. A boost burns rich, so soot goes through the white.
+        color: surge > 0.05 ? (a.pipe % 4 ? 0xf1ede5 : 0x4d4a47) : power > 0.35 && a.pipe % 2 ? 0x5e5b57 : 0xe4e0d8,
+        size: 0.42 + pace * 0.12 + surge * 0.4 + Math.random() * 0.14, grow: 2.5 + surge * 0.5,
+        life: 0.5 + pace * 0.25 + surge * 0.5 + Math.random() * 0.2, alpha: 0.4 + power * 0.1 + surge * 0.22,
+        vx: -f.x * drift + (Math.random() - 0.5) * (0.5 + surge), vz: -f.z * drift + (Math.random() - 0.5) * (0.5 + surge), vy: 0.55 + Math.random() * 0.5,
+      });
+    }
+    a.exhaust = Math.max(a.exhaust, 0);
   }
 
   /** Rubber, dust and wall sparks: what the wheels are doing, written on the floor. */
