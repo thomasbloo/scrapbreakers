@@ -1,11 +1,42 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Cues } from '../src/audio/cues';
+import { listen } from '../src/audio/engine';
 import { SOUNDS } from '../src/audio/synth';
 import { Duel, type SimEvent } from '../src/sim/duel';
 import { initPhysics } from '../src/sim/physics';
 import { place, run, setup, shove } from './helpers';
 
 beforeAll(() => initPhysics());
+
+describe('the running engine', () => {
+  it('rises with speed and with a boost, squeals in a slide and stops with the wreck', () => {
+    const { duel } = setup('magpie', [13, 9, 0]);
+    place(duel, 0, -9, 4, Math.PI / 2);
+    const still = listen(duel.player)!;
+    run(duel, 0.8, { move: { x: 1, z: 0 } });
+    const rolling = listen(duel.player)!;
+    expect(rolling.rev).toBeGreaterThan(still.rev + 0.5);
+    expect(rolling.squeal).toBe(0);
+    run(duel, 0.3, { move: { x: 0, z: -1 } });
+    expect(listen(duel.player)!.squeal).toBeGreaterThan(0.2);
+    run(duel, 0.05, { move: { x: 0, z: -1 }, boost: true });
+    expect(listen(duel.player)!.load).toBe(1);
+    duel.player.hp = 0;
+    expect(listen(duel.player)).toBeNull();
+  });
+
+  it('a wall scrape is heard, and heavier rigs sound lower', () => {
+    const { duel } = setup('gladiator', [-12, -9, 0]);
+    place(duel, 0, -9, 9, Math.PI / 2 - 0.4);
+    let loudest = 0;
+    run(duel, 0.9, () => {
+      loudest = Math.max(loudest, listen(duel.player)!.scrape);
+      return { move: { x: Math.cos(0.4), z: Math.sin(0.4) } };
+    });
+    expect(loudest).toBeGreaterThan(0.5);
+    expect(listen(setup('juggernaut').duel.player)!.pitch).toBeLessThan(listen(setup('gunner').duel.player)!.pitch);
+  });
+});
 
 describe('sound and vibration cues', () => {
   it('a hit you take is heard from its own side and felt, harder for a harder hit', () => {

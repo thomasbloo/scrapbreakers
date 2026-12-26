@@ -118,7 +118,7 @@ export const PARTS: Record<PartId, PartDef> = {
   drifters: {
     id: 'drifters', name: 'Drift tyres', mounts: ['wheels'], mass: 0, power: 0, action: null, price: BASIC,
     effect: 'Faster, but it slides. Swing the nose round while you keep going sideways.',
-    size: { half: 0, depth: 0 }, solid: false, drive: { grip: 0.24, brake: 0.7, speed: 1.1, turn: 1.15 },
+    size: { half: 0, depth: 0 }, solid: false, drive: { grip: 0.18, brake: 0.7, speed: 1.1, turn: 1.15 },
   },
   tracks: {
     id: 'tracks', name: 'Tracks', mounts: ['wheels'], mass: 4, power: 0, action: null, price: ADVANCED,
@@ -213,8 +213,10 @@ export function fitRig(id: PlayerRigId, fittings: Fitting[]): RigDef {
   const drive: DriveKit | undefined = kits.length ? {
     ...PLAIN_DRIVE, accel: all('accel'), brake: all('brake'), grip: all('grip'), push: all('push'), ram: all('ram'), sure: kits.some((d) => d.sure),
   } : undefined;
+  // Weight is felt off the line and under braking too.
+  const h = rig.handling;
   return {
-    ...rig, ...(drive && { drive }), mass, maxSpeed: rig.maxSpeed * scale * all('speed'), turnDeg: rig.turnDeg * scale * all('turn'),
+    ...rig, ...(drive && { drive }), ...(h && { handling: { ...h, cruise: h.cruise / scale, coast: h.coast / scale } }), mass, maxSpeed: rig.maxSpeed * scale * all('speed'), turnDeg: rig.turnDeg * scale * all('turn'),
     spikes: fittings.some((f) => f.part === 'spikes'),
     boost: { ...rig.boost, duration: rig.boost.duration + burners * PART_RULES.afterburnerBoost, cooldown: rig.boost.cooldown * all('recharge') },
   };

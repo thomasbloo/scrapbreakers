@@ -1,6 +1,6 @@
 import {
   GOALS, THIEF, type Goal,
-  ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, CANNON, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
+  ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, CANNON, DRIVE, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
   type PlayerRigId, type RigDef,
 } from '../config/tuning';
 import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, SWITCH, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ZonePhase, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
@@ -66,7 +66,8 @@ export type SimEvent =
   | { type: 'mine'; at: Vec2 }
   | { type: 'blast'; at: Vec2 }
   | { type: 'arc'; from: Vec2; to: Vec2 }
-  | { type: 'boost'; robot: number }
+  /** `drifted`: it came out of a slide, and runs longer for it. */
+  | { type: 'boost'; robot: number; drifted?: boolean }
   | { type: 'shot'; robot: number; from: Vec2; heading: number; aimed: boolean }
   | { type: 'shotEnd'; point: Vec2; wall: boolean }
   | { type: 'reload'; robot: number }
@@ -367,7 +368,10 @@ export class Duel {
       before[r.index] = world;
     }
     this.physics.step();
-    for (const r of playing) r.readBody();
+    for (const r of playing) {
+      r.readBody();
+      this.trackSlide(r, dt);
+    }
 
     for (const [i, a] of playing.entries()) for (const b of playing.slice(i + 1)) this.resolveHullContact(a, b, before, live, dt);
     for (const r of playing) this.resolveWallContact(r, before[r.index]!, live);
@@ -419,6 +423,7 @@ export class Duel {
     const down = (v: number) => Math.max(0, v - dt);
     r.boostLeft = down(r.boostLeft);
     r.boostCooldown = down(r.boostCooldown);
+    r.glide = down(r.glide);
     r.stagger = down(r.stagger);
     r.boostBuffer = down(r.boostBuffer);
     r.wallCooldown = down(r.wallCooldown);
@@ -434,7 +439,11 @@ export class Duel {
         if (p.reload === 0) p.ammo = CANNON.magazine;
       }
     }
-    if (r.wasBoosting && !r.boosting) this.dropMine(r);
+    if (r.wasBoosting && !r.boosting) {
+      this.dropMine(r);
+      // Cut short by something solid, there is nothing left to run out.
+      if (this.time - r.lastImpactAt > 0.1) r.glide = r.rig.boost.glide ?? 0;
+    }
     r.wasBoosting = r.boosting;
   }
 
@@ -446,9 +455,10 @@ export class Duel {
 
     if (r.boostBuffer > 0 && r.boostCooldown <= 1e-6) {
       r.boostBuffer = 0;
-      r.boostLeft = r.rig.boost.duration;
+      const drifted = r.drift > DRIVE.driftTime;
+      r.boostLeft = r.rig.boost.duration * (drifted ? DRIVE.driftBoost : 1);
       r.boostCooldown = r.rig.boost.cooldown;
-      this.events.push({ type: 'boost', robot: r.index });
+      this.events.push({ type: 'boost', robot: r.index, ...(drifted && { drifted }) });
     }
 
     const inputs: ActionInput[] = [cmd, cmd.second ?? idleAction()];
@@ -654,14 +664,26 @@ export class Duel {
     );
   }
 
+  private trackSlide(r: Robot, dt: number): void {
+    const f = forward(r.heading);
+    const side = Math.abs(r.vel.x * f.z - r.vel.z * f.x);
+    const sliding = side > DRIVE.driftAt && r.stagger <= 0 && !r.boosting && !!r.rig.handling;
+    // A moment to hit the button after the tyres bite again.
+    r.drift = sliding ? Math.min(0.5, r.drift + dt) : r.drift > DRIVE.driftTime ? Math.min(r.drift, DRIVE.driftTime + 0.12) - dt : 0;
+  }
+
   private resolveWallContact(r: Robot, before: Vec2, live: boolean): void {
     const c = this.physics.wallContact(r.hull);
+    r.scrape = null;
     if (!c) {
       r.wall = null;
       r.wallArmed = true;
       return;
     }
     r.wall = c.distance <= CONTACT.release ? { x: -c.normal.x, z: -c.normal.z } : null;
+    const f = forward(r.heading);
+    const along = Math.abs(r.vel.x * c.normal.z - r.vel.z * c.normal.x);
+    if (r.wall && along > 3 && f.x * c.normal.x + f.z * c.normal.z > -0.1 && !r.dead) r.scrape = { speed: along, at: c.point };
     if (c.distance > CONTACT.touch || !r.wallArmed) return;
     r.wallArmed = false;
     if (r.wallCooldown > 0) return;

@@ -72,6 +72,13 @@ export class Robot {
   /** Set while a boost runs, so its end can be noticed whatever cut it short. */
   wasBoosting = false;
   boostCooldown = 0;
+  /** Time left in which speed above cruise runs out softly. */
+  glide = 0;
+  /** How long the tyres have been sliding, and how loose they are allowed to get. */
+  drift = 0;
+  loose = 1;
+  /** Speed along a wall it is grinding against, and where. */
+  scrape: { speed: number; at: Vec2 } | null = null;
   stagger = 0;
   handbrake = false;
   wall: Vec2 | null = null;

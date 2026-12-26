@@ -1,5 +1,6 @@
 import './ui/style.css';
 import { FixedLoop } from './app/loop';
+import { listen } from './audio/engine';
 import { loadSettings, saveSettings } from './app/settings';
 import { STOCK, type Fitting, type Mount } from './config/parts';
 import { rulesOf } from './config/levels';
@@ -189,6 +190,7 @@ class App {
     };
     bind('opt-sound', 'sound');
     bind('opt-shake', 'shake');
+    bind('opt-grip', 'grip');
     $('opt-shake').closest('label')!.hidden = !Sound.canShake;
     bind('opt-low', 'low');
     bind('opt-motion', 'calm');
@@ -218,6 +220,7 @@ class App {
     this.view.reducedMotion = this.settings.calm;
     this.sound.on = this.settings.sound;
     this.sound.shake = this.settings.shake;
+    if (this.duel) this.duel.player.loose = this.settings.grip ? 0 : 1;
     document.body.classList.toggle('calm', this.settings.calm);
     $('diag').hidden = !this.settings.diagnostics;
   }
@@ -407,6 +410,7 @@ class App {
       if (this.testing) options.playerFittings = this.builds[this.rig];
     }
     this.duel = new Duel(this.rig, options);
+    this.duel.player.loose = this.settings.grip ? 0 : 1;
     this.view.startDuel(this.duel);
     this.cues.reset();
     const { arena } = this.duel;
@@ -509,9 +513,13 @@ class App {
     this.lastFrame = now;
     const dt = Math.min(real, 0.1);
     if (real > 0) this.fps += (1 / real - this.fps) * 0.08;
-    if (this.portrait) return;
+    if (this.portrait) {
+      this.sound.engine(null);
+      return;
+    }
 
     const duel = this.duel;
+    this.sound.engine(duel && this.mode === 'fight' ? listen(duel.player) : null);
     if (!duel) {
       this.view.renderShowcase(dt);
     } else {

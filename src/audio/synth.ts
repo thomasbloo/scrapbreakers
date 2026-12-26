@@ -11,7 +11,7 @@ interface Hiss extends Shape { filter?: BiquadFilterType; from: number; to?: num
 
 export class Synth {
   readonly out: AudioNode;
-  private hissing: AudioBuffer;
+  readonly hissing: AudioBuffer;
 
   constructor(readonly ctx: BaseAudioContext, volume = 1.9) {
     const squash = ctx.createDynamicsCompressor();
