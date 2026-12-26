@@ -122,7 +122,7 @@ Every hazard warns before it hurts, and hurts everyone alike.
 | Tracks | Wheels | 4 | 0 | Shoves and magnets barely move you, and oil is no trouble |
 | Generator | Engine | 2 | 0 | 3 more power |
 | Turbo | Engine | 1 | 0 | Boost ready a third sooner, slower to pull away |
-| Tug motor | Engine | 2 | 0 | Hits harder in rams and pulls away faster, lower top speed |
+| Tug motor | Engine | 2 | 0 | Full speed in half the time, harder rams |
 
 | Modifier | Needs | Effect |
 | --- | --- | --- |
