@@ -316,7 +316,8 @@ export class View {
           break;
         }
         case 'fuse':
-          fx.ring(e.at, BARREL.blast, 0.5, 0xff5030);
+          // Fills out to the edge of the blast just as it goes.
+          fx.ring(e.at, BARREL.blast, BARREL.fuse, 0xff5030);
           break;
         case 'switch': {
           const s = duel.arena.switches[e.index]!;

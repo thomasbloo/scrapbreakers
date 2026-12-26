@@ -84,6 +84,10 @@ export class Robot {
   stagger = 0;
   handbrake = false;
   wall: Vec2 | null = null;
+  /** Computer drivers: the corner it is driving round, how long it has been pressed against something, and which way it is backing out. */
+  via: Vec2 | null = null;
+  wedged = 0;
+  backOut: { dir: Vec2; left: number } | null = null;
 
   boostBuffer = 0;
 

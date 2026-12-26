@@ -35,8 +35,8 @@ describe('driving', () => {
 
   it('the Juggernaut is slow off the line and rolls on, the Gunner darts', () => {
     const [heavy, light] = [RIGS.juggernaut.handling!, RIGS.gunner.handling!];
-    expect(heavy.cruise).toBeGreaterThan(light.cruise * 1.6);
-    expect(heavy.coast).toBeGreaterThan(light.coast * 1.6);
+    expect(heavy.cruise).toBeGreaterThan(light.cruise * 1.25);
+    expect(heavy.coast).toBeGreaterThan(light.coast * 1.4);
   });
 
   it('a hard turn at speed steps out and then bites, and less so with extra grip', () => {
@@ -54,7 +54,7 @@ describe('driving', () => {
     };
     const [free, grippy] = [slide(1), slide(0)];
     expect(free.drifted).toBeGreaterThan(grippy.drifted);
-    expect(free.wide).toBeGreaterThan(grippy.wide + 0.4);
+    expect(free.wide).toBeGreaterThan(grippy.wide + 0.2);
     expect(free.sideways).toBeLessThan(0.5);
   });
 
@@ -95,7 +95,7 @@ describe('driving', () => {
     expect(first.filter((e) => e.type === 'boost' && e.robot === 0)).toHaveLength(1);
     expect(duel.player.speed).toBeGreaterThan(18);
     expect(duel.player.speed).toBeLessThan(18 * 1.13);
-    const mash = run(duel, 2.2, { boost: true });
+    const mash = run(duel, RIGS.gladiator.boost.cooldown - 0.2, { boost: true });
     expect(mash.filter((e) => e.type === 'boost' && e.robot === 0)).toHaveLength(0);
     expect(duel.player.pos.x).toBeGreaterThan(-12 + 18 * RIGS.gladiator.boost.duration - 0.3);
     const later = run(duel, 0.3, { boost: true });

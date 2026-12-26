@@ -38,7 +38,7 @@ export const RUN = {
   surviveHp: 1.4,
   /** Opponents come softer than in a single duel: many fights share one hull. */
   hp: {
-    rammer: 180, sidewinder: 155, mauler: 265, marksman: 120, torch: 130, welder: 115, drone: 70, bruiser: 190, bulwark: 220, harvester: 270, cyclone: 260, courier: 130,
+    rammer: 190, sidewinder: 170, mauler: 290, marksman: 130, torch: 145, welder: 120, drone: 72, bruiser: 210, bulwark: 245, harvester: 330, cyclone: 320, courier: 130,
   } as Record<EnemyId, number>,
   /** Each machine in a group is this much of its usual self. Drones are always in groups. */
   groupHp: 0.65,

@@ -150,7 +150,7 @@ describe('fitted equipment', () => {
     const fitted = fitRig('gladiator', [...STOCK.gladiator, { part: 'saw', mount: 'left' }]);
     expect(fitted.mass).toBe(12);
     expect(fitted.maxSpeed).toBeCloseTo(10 * Math.sqrt(10 / 12));
-    expect(fitted.turnDeg).toBeCloseTo(260 * Math.sqrt(10 / 12));
+    expect(fitted.turnDeg).toBeCloseTo(RIGS.gladiator.turnDeg * Math.sqrt(10 / 12));
     // Stripped bare it gets quicker, up to the cap.
     expect(fitRig('gladiator', []).mass).toBe(7);
     expect(fitRig('gladiator', []).maxSpeed).toBeCloseTo(11.5);

@@ -71,27 +71,27 @@ export const PLAIN_DRIVE: DriveKit = { accel: 1, brake: 1, grip: 1, push: 1, ram
 
 export const RIGS: Record<RigId, RigDef> = {
   gladiator: {
-    id: 'gladiator', name: 'Gladiator', hp: 110, mass: 10, maxSpeed: 10, turnDeg: 260,
+    id: 'gladiator', name: 'Gladiator', hp: 110, mass: 10, maxSpeed: 10, turnDeg: 285,
     half: { x: 0.9, z: 1.2 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30, punch: 0.12, glide: 0.25 },
-    handling: { cruise: 0.6, coast: 0.45, grip: 8, drift: 0.7, nimble: 28 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2, steer: 2.4, grip: 30, punch: 0.12, glide: 0.25 },
+    handling: { cruise: 0.46, coast: 0.4, grip: 8.5, drift: 0.65, nimble: 34 },
     brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Sweeping blade',
     hint: 'Dodge the charge, then SLASH while its nose points away from you.',
   },
   juggernaut: {
-    id: 'juggernaut', name: 'Juggernaut', hp: 160, mass: 16, maxSpeed: 8, turnDeg: 205,
+    id: 'juggernaut', name: 'Juggernaut', hp: 160, mass: 16, maxSpeed: 8, turnDeg: 235,
     half: { x: 1.0, z: 1.25 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30, punch: 0.08, glide: 0.4 },
-    handling: { cruise: 0.74, coast: 0.66, grip: 6.5, drift: 0.5, nimble: 28 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 2.1, steer: 2.4, grip: 30, punch: 0.08, glide: 0.4 },
+    handling: { cruise: 0.56, coast: 0.55, grip: 8, drift: 0.45, nimble: 32 },
     brake: true, spikes: true, spikeScale: { front: 0.25, flank: 1.7 }, armor: { front: 0.25 },
     signature: 'Front spikes',
     hint: 'Ram its side or rear with BOOST. Nose to nose hurts you more. BRAKE turns fast.',
   },
   gunner: {
-    id: 'gunner', name: 'Gunner', hp: 85, mass: 8, maxSpeed: 11, turnDeg: 285,
+    id: 'gunner', name: 'Gunner', hp: 85, mass: 8, maxSpeed: 11, turnDeg: 300,
     half: { x: 0.85, z: 1.15 },
-    boost: { mult: 1.8, duration: 0.24, cooldown: 2.4, steer: 2.4, grip: 30, punch: 0.16, glide: 0.18 },
+    boost: { mult: 1.8, duration: 0.24, cooldown: 1.9, steer: 2.4, grip: 30, punch: 0.16, glide: 0.18 },
     handling: { cruise: 0.42, coast: 0.36, grip: 12, drift: 0.45, nimble: 40 },
     brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Roof cannon',
@@ -277,6 +277,12 @@ export const REPAIR = { wait: 4, rate: 4, max: 24, range: 8, allyRate: 6, allyPa
 export const MINE = { arm: 0.5, life: 14, radius: 0.3, damage: 16, push: 6, stagger: 0.3, max: 3, enemyMax: 1 };
 
 export const COIL = { every: 4, damage: 8, range: 4.5 };
+
+/**
+ * Your own share of a body check when you drive into them nose first, by where you hit them.
+ * Lowest when the ram is your weapon: with spikes, or once the main weapon is gone.
+ */
+export const YOUR_RAM = { spiked: { flank: 0.2, front: 0.6 }, plain: { flank: 0.45, front: 1 }, minSpeed: 3 };
 
 export const BODY = { minClosing: 3, perSpeed: 1.4, max: 25, pairCooldown: 0.35, stagger: 0.18 };
 

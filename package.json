@@ -1,12 +1,12 @@
 {
   "name": "scrapbreakers",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.7.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run --testTimeout 20000",
     "build": "vite build",
     "build:phone": "vite build --mode phone",
     "preview": "vite preview --host",

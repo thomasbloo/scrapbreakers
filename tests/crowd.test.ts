@@ -204,7 +204,7 @@ describe('arena hazards', () => {
     expect(run(calm, 2, { move: { x: 0.2, z: 0 } }).some((x) => x.type === 'fuse')).toBe(false);
     const shot = lone('depot', 'gunner');
     place(shot, 0, b!.x - 6, b!.z, EAST);
-    expect(run(shot, 1.5, { aim: EAST, fire: true }).some((x) => x.type === 'blast')).toBe(true);
+    expect(run(shot, 1 + BARREL.fuse, { aim: EAST, fire: true }).some((x) => x.type === 'blast')).toBe(true);
   });
 
   it('blocks stop robots, shots and blades', () => {
@@ -255,11 +255,11 @@ describe('arena hazards', () => {
     const foe = duel.robots[1]!;
     place(duel, 1, z.x + 1.2, z.z, WEST);
     const cmd = { ...idleCommand(), move: { x: -1, z: 0 } };
-    steerClear(duel, foe, cmd);
+    steerClear(duel, foe, cmd, SIM.dt);
     expect(cmd.move).toEqual({ x: 1, z: 0 });
     foe.intent = 'charge';
     const held = { ...idleCommand(), move: { x: -1, z: 0 } };
-    steerClear(duel, foe, held);
+    steerClear(duel, foe, held, SIM.dt);
     expect(held.move).toEqual({ x: -1, z: 0 });
   });
 });
