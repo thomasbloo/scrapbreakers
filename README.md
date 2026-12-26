@@ -3,22 +3,25 @@
 Build a combat robot from the wrecks of its opponents. Drive it yourself. Fight until it breaks.
 The full design is in [CLAUDE.md](CLAUDE.md).
 
-## Current milestone: M5, sound, more machines and a harder run
+## Current milestone: M6, reasons to go again
 
-The brief ends at M4. The owner chose what M5 adds: a balance pass, sound with vibration and a drawn map, and more content.
+The brief ends at M4. The owner picked the eight additions in M6 from a list.
 
-- **Harder.** Enemy parts take two and a half times as many hits, opponents are tougher, and two may attack at once from fight 10.
-- **Sound and vibration.** Every sound is made in code, so there are no files to load. Both have a switch in the options.
-- **A drawn map** of the six fights, the forks and the service stops.
-- **New parts:** flame jet, flail and repair arm. **New enemies:** Torch and Welder. **Second boss:** the Cyclone.
-- **New arenas:** the Refinery and the Sawmill.
+1. **Your own parts can break**, from fight 2 on. Mend one at a service stop for 10 scrap, or from a wreck instead of taking something.
+2. **Six difficulty levels.** Beating the boss opens the next one.
+3. **Wheels and engines**, two new sockets that change how the robot drives.
+4. **Five more modifiers**, ten in all.
+5. **A fourth rig, the Magpie.** Beat a boss to take it on a run. It can be tried in a single fight at any time.
+6. **The Switchyard**, an arena where floor switches drop a press or light the oil.
+7. **Rivals.** Whoever ends your run takes up to two of your parts and waits for you on the next one.
+8. **Fights with a clock.** Hold out for 45 seconds, or catch the Courier within 40.
 
 Six fights on a branching road to a boss, with a service stop after fights 2 and 4, then endless fights for score.
 It also has the two additions the owner asked for: arena hazards, and fights against several opponents.
 A run saves itself at every step and carries on after closing the page.
 
 M1 and M2 were approved after phone playtests. M3 was merged on the owner's word. The owner played M4 on a phone and found it too easy.
-M5 has not been played on a phone yet.
+M5 was merged on the owner's word. M6 has not been played on a phone yet.
 
 ### How a run works
 
@@ -27,18 +30,43 @@ M5 has not been played on a phone yet.
 | 1 | Rammer | |
 | 2 | Two of Sidewinder, Marksman and Torch | Service stop |
 | 3 | Two drones, or an elite: the Mauler, or a Rammer with a Welder | |
-| 4 | Bruiser in the spiked pit | Service stop |
+| 4 | Bruiser in the spiked pit, or a fight with a clock | Service stop |
 | 5 | A three-way, or an elite: the Bulwark, or a Bruiser with a Welder | |
 | 6 | The Harvester or the Cyclone (boss) | Bank the run or keep fighting |
 | 7+ | Mixed groups of up to three. Every fifth fight is a champion | Service stop every third win |
 
-- One hull for the whole run, with 15% back after a win. A defeat or a draw ends it, and gear and scrap are gone.
+- A rival from your last run stands in for the elite at fight 3, or for the boss if it was one.
+- One hull for the whole run, with 15% back after a win, or half that from level 2. A defeat or a draw ends it, and gear and scrap are gone.
 - You start with 10 scrap. A win pays 20, an elite 35, the boss 50. You also take one surviving part, or 12 scrap.
 - Outlined parts have 75 durability, the bosses' side machinery 70. A hit on one takes the full amount and passes half to the hull.
 - Elites and bosses also give one of three modifiers, kept for the run. As long as you lack one that works with your build, one is offered.
-- The shop sells three parts and one modifier, repairs a quarter of the hull for 15, and restocks for 5, then 10, then 15.
-- Best run: most wins, then most elites, then the shortest fighting time.
+- The shop sells three parts, one set of wheels or engine and one modifier, repairs a quarter of the hull for 15, and restocks for 5, then 10, then 15.
+- Best run: most wins, then the higher level, then most elites, then the shortest fighting time.
 - A fight cut short starts again from its beginning. Rewards and shop shelves stay the same after a reload.
+
+### Levels
+
+Each level keeps every rule before it. No level shortens a warning.
+
+| Level | New rule |
+| --- | --- |
+| 1 | The normal game |
+| 2 | Wins patch up only half as much hull |
+| 3 | Lone opponents carry one more part, which you can take |
+| 4 | Teams attack two at a time from the start |
+| 5 | The boss brings a drone |
+| 6 | The ring starts closing 20 seconds sooner |
+
+### Rivals
+
+- The robot that ended your run takes up to two of your parts that fit on it, and wears them in your colours. A boss takes one.
+- It stops to warn you, then uses your weapon once. Hit it hard during the warning and it gives up.
+- Beat it and the feud is over. Avoid it and it is still there next run. A new defeat replaces it.
+
+### Fights with a clock
+
+- **Hold out:** still driving after 45 seconds is a win. Only what you wrecked can be taken.
+- **Courier:** it runs with a dear part on its tail. Wreck it from the front or side to get that part whole. If it gets away you drive on with no win, no pay and no part.
 
 ### Hazards
 
@@ -51,6 +79,7 @@ M5 has not been played on a phone yet.
 | Furnace hall | Floor vents burn on a rhythm | Cross just after they go out |
 | Refinery | Oil gives no grip. Fire or a blast lights it, and it burns 3 seconds | Light it under them |
 | Sawmill | Two saws run back and forth along slots in the floor | Hold or shove them across a slot |
+| Switchyard | Six floor switches drop a press or light the oil. Anyone can drive over them | Cross a switch, then the press, with someone behind you |
 | Spiked pit | Small ring, and its walls hurt far more | Knock them into the wall |
 
 Every hazard warns before it hurts, and hurts everyone alike.
@@ -61,13 +90,14 @@ Every hazard warns before it hurts, and hurts everyone alike.
 - In a three-way they also fight each other.
 - A Welder never fights alone. It repairs its partner until you hit it or break its arm.
 - Each machine in a group has 65% of its usual health and one breakable part.
-- **Single fight** in the menu has every opponent, three groups, a three-way, both bosses and all eight arenas, without playing a run.
+- **Single fight** in the menu has every opponent, three groups, a three-way, both bosses, the Courier and all nine arenas, without playing a run.
 
 ### Garage rules
 
-- Sockets: front, left, right, roof, rear. One part each. Up to three spares in storage.
+- Sockets: front, left, right, roof, rear, wheels, engine. One part each. Up to three spares in storage.
 - Fitting over a part sends the old one to storage. If storage is full, the swap is refused. Nothing vanishes silently.
-- Each part uses power, and a rig has 8. A build over budget is refused and names a part to take off.
+- A broken part leaves its socket and waits to be mended. With no weapon left, your ram bites like spikes.
+- Each part uses power, and a rig has 8, or 11 with a generator. A build over budget is refused and names a part to take off.
 - Two weapon buttons at most, plus boost. The Juggernaut's brake counts as one.
 - Weight slows cruise and turning, within limits. The screen shows before and after.
 - Undo in the garage goes back to when you opened it. Undo on the road goes back to the last fight, reward included. Selling pays 40% of the part's price.
@@ -87,6 +117,22 @@ Every hazard warns before it hurts, and hurts everyone alike.
 | Flame jet | Front, sides | 2 | 3 | Button, held. Burns whatever is close, through plates and shields, until it overheats |
 | Flail | Rear | 3 | 2 | Button. Hits everything around you for a second |
 | Repair arm | Roof, rear | 2 | 2 | After 4 s unhurt it mends the hull, up to 24 a fight |
+| Grip tyres | Wheels | 1 | 0 | Stops short, corners tight, ignores oil. Slightly slower |
+| Drift tyres | Wheels | 0 | 0 | Faster, but it slides |
+| Tracks | Wheels | 4 | 0 | Shoves and magnets barely move you, and oil is no trouble |
+| Generator | Engine | 2 | 0 | 3 more power |
+| Turbo | Engine | 1 | 0 | Boost ready a third sooner, slower to pull away |
+| Tug motor | Engine | 2 | 0 | Hits harder in rams and pulls away faster, lower top speed |
+
+| Modifier | Needs | Effect |
+| --- | --- | --- |
+| Sticky fuel | Flame jet | What you burn keeps burning and passes the fire on once |
+| Heavy swing | Flail | Up to double damage the faster you drive |
+| Field weld | Repair arm | Puts the first part you lose back on, once a fight |
+| Reverse polarity | Magnet | The end of a pull throws everything close away from you |
+| Backstab | Nothing | A hit from behind halves that weapon's wait |
+
+The other five are the brief's.
 
 ### How to play
 
@@ -178,6 +224,12 @@ Share of runs in which scripted drivers beat the boss, 14 to 18 runs each, so gi
 They fight worse than a person and never build with a plan, so treat these as a comparison, not a forecast.
 They hold about 50 scrap at a stop, which buys one good part. Prices are unchanged.
 
+### Balance in M6
+
+Share of runs in which the practised scripted drivers beat the boss at level 1, 20 runs each, so give or take 10 points:
+Gladiator 30%, Juggernaut 5 to 15%, Gunner 40%, Magpie 15%. Sampled higher levels came out lower.
+They lose one of their own parts about once in four to twenty-five fights. The learner drivers beat the boss in 0 to 10% of runs.
+
 ### Checks
 
 `npm ci`, `npm run typecheck`, `npm test`, `npm run build`, then `npm run smoke` for a multi-touch run of the
@@ -187,12 +239,16 @@ production bundle in Chromium (needs Playwright). `npm run balance` and
 
 The smoke run takes `duel`, `garage`, `run` or `crowd` after an output folder to run one section.
 
-Not checked: anything in M5 on a real phone, how the sounds sound and the vibration feels, real-device frame rate, Safari and Firefox.
+Not checked: anything in M6 on a real phone, how the sounds sound and the vibration feels, real-device frame rate, Safari and Firefox.
 
 ### Open questions for the playtest
 
+- Did losing a part make you protect a side, or was it only annoying?
+- Did a rival make you want another run?
+- Did you take the fight with a clock, and was the Courier catchable?
+- Did you use the floor switches on purpose?
 - Is a run now hard but fair? Which fight ended it, and could you say why?
-- Do enemy parts now last long enough that sparing or breaking one is a choice?
+- Do enemy parts last long enough that sparing or breaking one is a choice?
 - Are the sounds clear over the phone's speaker, and is the vibration welcome or annoying?
 - Is the Cyclone readable, and did you lead it into something solid?
 - Did the flame jet or the flail change how you drive?
@@ -203,7 +259,7 @@ Not checked: anything in M5 on a real phone, how the sounds sound and the vibrat
 
 Saves live in one browser on one device. If the browser blocks saving, the menu says so and a run lasts until the page closes.
 Builds made in the free garage are not saved.
-Your own parts cannot be broken. There is no music. iPhones do not let a web page vibrate.
+Hold out only comes up on a run, not in the single fight menu. There is no music. iPhones do not let a web page vibrate.
 
 ## Code map
 

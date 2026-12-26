@@ -132,7 +132,7 @@ export const PARTS: Record<PartId, PartDef> = {
   },
   turbo: {
     id: 'turbo', name: 'Turbo', mounts: ['engine'], mass: 1, power: 0, action: null, price: ADVANCED,
-    effect: 'Boost is ready again in 1.6 seconds, not 2.4. Pulls away more slowly.',
+    effect: 'Boost is ready again a third sooner. Pulls away more slowly.',
     size: { half: 0.4, depth: 0.5 }, solid: false, drive: { recharge: 0.67, accel: 0.75 },
   },
   torque: {
