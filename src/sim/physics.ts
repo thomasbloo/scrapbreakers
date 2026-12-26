@@ -210,7 +210,7 @@ export class PhysicsWorld {
 export const gearScale = (rig: RigDef): number => (rig.half.x < 0.8 ? 0.7 : 1);
 
 /** Direction each mount faces, relative to the nose. */
-export const MOUNT_YAW: Record<Mount, number> = { front: 0, roof: 0, left: Math.PI / 2, right: -Math.PI / 2, rear: Math.PI };
+export const MOUNT_YAW: Record<Mount, number> = { front: 0, roof: 0, left: Math.PI / 2, right: -Math.PI / 2, rear: Math.PI, wheels: 0, engine: 0 };
 
 /** Mount position on the hull edge with its outward normal, in hull space. Left is +x. */
 export function mountOffset(rig: RigDef, mount: Mount): { x: number; z: number; nx: number; nz: number } {
@@ -219,6 +219,8 @@ export function mountOffset(rig: RigDef, mount: Mount): { x: number; z: number; 
     case 'rear': return { x: 0, z: -rig.half.z, nx: 0, nz: -1 };
     case 'left': return { x: rig.half.x, z: 0, nx: 1, nz: 0 };
     case 'right': return { x: -rig.half.x, z: 0, nx: -1, nz: 0 };
+    case 'engine': return { x: 0, z: -rig.half.z * 0.62, nx: 0, nz: 1 };
+    case 'wheels':
     case 'roof': return { x: 0, z: 0, nx: 0, nz: 1 };
   }
 }

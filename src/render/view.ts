@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BARREL } from '../config/arenas';
 import { MOD_RULES } from '../config/mods';
 import { RUN } from '../config/run';
-import { ENEMY_LOADOUTS, PARTS, PART_RULES, STOCK, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
+import { ENEMY_LOADOUTS, STOCK, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { ARENA, BLADE, BOSSES, CANNON, FLAME, MAGNET, MINE, SHOVE, type PlayerRigId } from '../config/tuning';
 import { CAMERA_PITCH } from '../input/commander';
 import { Duel, type SimEvent } from '../sim/duel';
@@ -58,7 +58,7 @@ export class View {
   private layout: Layout | null = null;
   /** What each opponent may be announcing, one set per opponent. */
   private warnings = Array.from({ length: RUN.maxFoes }, () => ({
-    chevrons: buildChevrons(), saw: buildSawFan(), aim: buildAimLine(true), shove: buildShoveFan(), flame: buildFlameFan(), whirl: buildWhirlRing(),
+    chevrons: buildChevrons(), saw: buildSawFan(), aim: buildAimLine(true), shove: buildShoveFan(), flame: buildFlameFan(), whirl: buildWhirlRing(), slash: buildSlashFan(),
   }));
   private cone = buildCone();
   private beaconPulse = 0;
@@ -207,14 +207,14 @@ export class View {
     const crowded = duel.robots.length > 2;
     this.actors = duel.robots.map((r) => {
       // The single duel has no breakable parts, but its enemy should look the same.
-      const gear = r.index > 0 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.parts;
-      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : []);
+      const gear = r.index > 0 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.fittings;
+      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : [], r.stolen);
       const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
       const marker = r.index > 0 ? enemyMarker(crowded) : playerMarker();
       this.scene.add(model.root, shadow, marker);
       return {
         model, shadow, marker, flash: 0, kick: { x: 0, z: 0 }, spin: 0,
-        arms: gear.map((f) => ({ angle: chained(f.part) ? MOUNT_YAW[f.mount] : armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
+        arms: model.parts.map(({ fitting: f }) => ({ angle: chained(f.part) ? MOUNT_YAW[f.mount] : armRest(f.mount), reach: 0.62 })), recoil: 0, smoke: 0,
         bar: marker.getObjectByName('fill') as THREE.Mesh | undefined ?? null,
       };
     });
@@ -304,6 +304,11 @@ export class View {
         case 'fuse':
           fx.ring(e.at, BARREL.blast, 0.5, 0xff5030);
           break;
+        case 'switch': {
+          const s = duel.arena.switches[e.index]!;
+          fx.ring(s, 1.5, 0.3, s.zone !== undefined ? 0xff5a3c : 0xffa226);
+          break;
+        }
         case 'oilLit':
           fx.ring(e.at, 4, 0.6, 0xff7a1f);
           break;
@@ -365,7 +370,7 @@ export class View {
       const root = this.showcase.root;
       if (h) {
         // Bring the mount round to face the camera, a little off square.
-        const face = { front: 0.6, roof: 0.6, left: -Math.PI / 2 + 0.5, right: Math.PI / 2 - 0.5, rear: Math.PI - 0.6 }[h];
+        const face = { front: 0.6, roof: 0.6, left: -Math.PI / 2 + 0.5, right: Math.PI / 2 - 0.5, rear: Math.PI - 0.6, wheels: -Math.PI / 2 + 0.4, engine: Math.PI - 0.7 }[h];
         root.rotation.y += wrapAngle(face - root.rotation.y) * (1 - Math.exp(-6 * dt));
       } else if (!this.reducedMotion) root.rotation.y += dt * 0.35;
       for (const p of this.showcase.parts) {
@@ -447,7 +452,7 @@ export class View {
     const kickAlong = a.kick.x * f.x + a.kick.z * f.z;
     const kickSide = a.kick.x * f.z - a.kick.z * f.x;
     const motion = this.reducedMotion ? 0.4 : 1;
-    const rev = r.intent === 'telegraph' || r.intent === 'locked' || r.intent === 'windup' || r.intent === 'suck' || r.intent === 'ignite' || r.intent === 'spinwarn' ? Math.sin(this.clock * 70) * 0.025 * motion : 0;
+    const rev = r.intent === 'telegraph' || r.intent === 'locked' || r.intent === 'windup' || r.intent === 'suck' || r.intent === 'ignite' || r.intent === 'spinwarn' || r.intent === 'swingwarn' || r.intent === 'pullwarn' ? Math.sin(this.clock * 70) * 0.025 * motion : 0;
     model.body.rotation.x = (kickAlong * 0.22 - (r.boosting ? 0.07 : 0)) * motion + rev;
     model.body.rotation.z = (-kickSide * 0.25 + clamp(r.omega * along * 0.0016, -0.06, 0.06)) * motion;
     model.body.position.y = rev;
@@ -461,6 +466,11 @@ export class View {
     this.poseParts(a, r, at.heading, dt);
 
     const world = (v: THREE.Vector3) => ({ x: at.x + f.x * v.z + f.z * v.x, z: at.z + f.z * v.z - f.x * v.x });
+    if (r.ablaze && !r.dead && dt > 0 && Math.random() < dt * 40 * this.effects.density) {
+      this.effects.puff(at.x + (Math.random() - 0.5) * 1.4, 0.8, at.z + (Math.random() - 0.5) * 1.6, {
+        color: Math.random() < 0.5 ? 0xffb03a : 0xff5a1a, size: 0.55, life: 0.4, vy: 2.6, alpha: 0.85, grow: 1.4,
+      });
+    }
     a.smoke -= dt;
     if (a.smoke <= 0 && dt > 0) {
       const fx = this.effects;
@@ -498,11 +508,12 @@ export class View {
         const at = { x: r.pos.x + f.z * d * reach, z: r.pos.z - f.x * d * reach };
         this.effects.spark(at, { x: -f.x, z: -f.z }, 2, 8, 0.9);
       }
-      const targetable = Number.isFinite(state.durability) && state.intact;
+      const left = clamp(state.durability / state.full, 0, 1);
+      // An opponent's gear is outlined as a target. Yours only once it is in danger.
+      const targetable = Number.isFinite(state.full) && state.intact && (r.index > 0 || left < 0.5);
       p.frame.visible = targetable;
       if (!targetable) return;
       // Teal while sound, orange as it is about to go. A survivor stays lit on the wreck.
-      const left = clamp(state.durability / (PARTS[state.part].durability ?? PART_RULES.durability), 0, 1);
       p.frame.material.color.setHex(left > 0.99 ? 0x7ff0e0 : left > 0.5 ? 0xffd27a : 0xff7a3a);
       p.frame.material.opacity = r.dead ? 1 : 0.8;
     });
@@ -694,6 +705,16 @@ export class View {
     if (jet && (foe.intent === 'ignite' || foe.intent === 'burn')) {
       w.flame.mesh.visible = true;
       this.poseFlame(w.flame, foe, at, jet.mount, foe.intent === 'burn' ? 0.7 : 0.35 + 0.35 * Math.sin(this.clock * 18) ** 2);
+    }
+    const arm = foe.find('swing');
+    if (arm && (foe.intent === 'swingwarn' || arm.active >= 0)) {
+      w.slash.mesh.visible = true;
+      w.slash.mesh.position.set(at.x, 0.06, at.z);
+      w.slash.mesh.rotation.y = at.heading + MOUNT_YAW[arm.mount];
+      w.slash.uniforms.uColor.value.set(1, 0.2, 0.06);
+      w.slash.uniforms.uHead.value = 2;
+      w.slash.uniforms.uTail.value = 9;
+      w.slash.uniforms.uAlpha.value = arm.active >= 0 ? 0.95 : 0.4 + 0.3 * Math.sin(this.clock * 18) ** 2;
     }
     this.poseWhirl(w.whirl, foe, at);
     if (foe.intake) {

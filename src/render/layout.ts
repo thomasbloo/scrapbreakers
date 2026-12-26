@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BARREL, OIL, TRACK, sawAt, zoneState, type ArenaDef, type Rect, type ZoneDef } from '../config/arenas';
+import { BARREL, OIL, SWITCH, TRACK, sawAt, type ArenaDef, type Rect, type ZoneDef } from '../config/arenas';
 import { ARENA } from '../config/tuning';
 import type { Duel } from '../sim/duel';
 import { wallRing } from './arena';
@@ -232,6 +232,29 @@ export function buildLayout(def: ArenaDef, nearWall: THREE.Material): Layout {
     return { t, blade: add(floorSaw(), solid()), spit: 0 };
   });
 
+  const switches = def.switches.map((s) => {
+    // A painted line runs to what the plate sets off.
+    const to = s.zone !== undefined ? def.zones[s.zone]! : def.slicks[s.slick!]!;
+    const along = s.x !== to.x;
+    const side = Math.sign(along ? s.x - to.x : s.z - to.z);
+    const [from, end] = along ? [to.x + side * to.hx, s.x - side * SWITCH.radius] : [to.z + side * to.hz, s.z - side * SWITCH.radius];
+    const [mid, half] = [(from + end) / 2, Math.abs(end - from) / 2];
+    const line = patch(along ? { x: mid, z: s.z, hx: half, hz: 0.07 } : { x: s.x, z: mid, hx: 0.07, hz: half }, 0.034,
+      'gl_FragColor = vec4(uCol, step(.35, fract((vP.x + vP.y) * 2.4)) * .8);'.replace('uCol', s.zone !== undefined ? 'vec3(1.,.3,.2)' : 'vec3(1.,.62,.15)'), {});
+    group.add(line.mesh);
+    own.push(line.mesh.geometry, line.mesh.material);
+    const rim = new Kit();
+    rim.cyl(SWITCH.radius + 0.1, SWITCH.radius + 0.14, 0.05, 0x22282c, { at: [0, 0.025, 0] }, 20);
+    add(rim.build(), solid()).position.set(s.x, 0, s.z);
+    const k = new Kit();
+    k.cyl(SWITCH.radius * 0.86, SWITCH.radius * 0.9, 0.12, 0xffffff, { at: [0, 0.06, 0] }, 20);
+    if (s.zone !== undefined) k.box([0.5, 0.03, 0.5], 0x2a1512, { at: [0, 0.135, 0] });
+    else k.slab([[0, 0.34], [0.24, -0.02], [0.14, -0.26], [-0.14, -0.26], [-0.24, -0.02]], 0.12, 0.15, 0, 0x2a1d08);
+    const plate = add(k.build(), solid());
+    plate.position.set(s.x, 0.04, s.z);
+    return { plate, tone: s.zone !== undefined ? 0xff4a34 : 0xffa226 };
+  });
+
   const zones = def.zones.map((z) => {
     const p = zonePatch(z);
     group.add(p.mesh);
@@ -288,8 +311,15 @@ export function buildLayout(def: ArenaDef, nearWall: THREE.Material): Layout {
           fx.spark({ x: at.x, z: at.z - Math.sign(at.vz) * 0.5 }, { x: 0, z: -Math.sign(at.vz) }, 1, 5, 0.25);
         }
       }
-      for (const v of zones) {
-        const s = duel.phase === 'countdown' ? { phase: 'idle' as const, t: 0 } : zoneState(v.z, duel.time);
+      for (const [i, v] of switches.entries()) {
+        const ready = duel.switchReady(i);
+        v.plate.material.color.setHex(ready ? v.tone : 0x5b4a45);
+        v.plate.material.emissive.setHex(v.tone);
+        v.plate.material.emissiveIntensity = ready ? 0.25 + 0.12 * Math.sin(clock * 4) : 0;
+        v.plate.position.y = ready ? 0.04 : -0.05;
+      }
+      for (const [i, v] of zones.entries()) {
+        const s = duel.phase === 'countdown' ? { phase: 'idle' as const, t: 0 } : duel.zoneNow(i);
         v.p.uniforms.uWarn.value = s.phase === 'warn' ? Math.max(0.05, s.t) : 0;
         v.p.uniforms.uLive.value = s.phase === 'live' ? 1 : 0;
         if (v.head) {

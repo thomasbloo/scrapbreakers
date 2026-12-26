@@ -1,21 +1,26 @@
 import { MODS, MOD_IDS, MOD_RULES, type ModId } from '../config/mods';
-import { PARTS, PART_IDS, PREFERENCE, STOCK, fitRig, type Mount, type PartId } from '../config/parts';
+import { CHASSIS_IDS, GEAR_IDS, PARTS, PREFERENCE, STOCK, fitRig, isArmed, type Fitting, type Mount, type PartId } from '../config/parts';
+import { rulesOf } from '../config/levels';
 import { RUN } from '../config/run';
-import { RIGS, type PlayerRigId, type RigDef } from '../config/tuning';
+import { RIGS, type EnemyId, type PlayerRigId, type RigDef } from '../config/tuning';
 import { encountersFor, stream, type Encounter } from './encounters';
-import { place, store, type Loadout, type Plan } from './garage';
+import { makeRival, type Rival } from './rival';
+import { mend, place, store, type Loadout, type Plan } from './garage';
 
 export type { Loadout } from './garage';
 
 export type Offer =
   | { kind: 'part'; part: PartId }
   | { kind: 'scrap'; amount: number }
-  | { kind: 'repair'; hp: number };
+  | { kind: 'repair'; hp: number }
+  /** One of your own broken parts, put right instead of taking something. */
+  | { kind: 'mend'; part: PartId };
 
 export type Choice =
   | { kind: 'part'; part: PartId; mount: Mount | 'store' }
   | { kind: 'scrap' }
-  | { kind: 'repair' };
+  | { kind: 'repair' }
+  | { kind: 'mend' };
 
 /**
  * route: pick the next fight. fight: in it, or interrupted. salvage: take from the
@@ -31,6 +36,12 @@ export interface FightReport {
   time: number;
   /** Enemy equipment as it stood at the instant of the knockout. */
   parts: { part: PartId; intact: boolean }[];
+  /** Your own gear that broke. */
+  lost?: Fitting[];
+  /** Who finished you off. */
+  killer?: EnemyId | null;
+  /** The Courier got away: no win, but no wreck either. */
+  escaped?: boolean;
 }
 
 /** Everything about a run, as plain data: this is exactly what gets saved. */
@@ -56,6 +67,10 @@ export interface RunState {
   readonly shop: Shop | null;
   /** Which way was taken at each fight so far. Missing in saves from older builds. */
   readonly trail?: readonly (number | null)[];
+  /** Difficulty, counted from 0. */
+  readonly level?: number;
+  /** Who ended the last run. It waits somewhere on this one. */
+  readonly rival?: Rival | null;
 }
 
 const refuse = (reason: string): Plan => ({ ok: false, reason, remove: null });
@@ -72,20 +87,31 @@ export class Run {
   onChange: (s: RunState) => void = () => {};
 
   constructor(from: RunState) {
-    this.s = from;
+    // Runs saved before parts could break have no such list.
+    this.s = from.loadout.broken ? from : { ...from, loadout: { ...from.loadout, broken: [] } };
   }
 
-  static start(rig: PlayerRigId, seed: number): Run {
+  static start(rig: PlayerRigId, seed: number, level = 0, rival: Rival | null = null): Run {
     return new Run({
-      version: 1, seed: seed >>> 0, rig, fight: 1, phase: 'fight', options: encountersFor(seed >>> 0, 1), picked: 0,
-      loadout: { hp: RIGS[rig].hp, fittings: STOCK[rig], spares: [], scrap: RUN.startScrap },
+      version: 1, seed: seed >>> 0, rig, fight: 1, phase: 'fight', options: encountersFor(seed >>> 0, 1, level, rival), picked: 0, level, rival,
+      loadout: { hp: RIGS[rig].hp, fittings: STOCK[rig], spares: [], broken: [], scrap: RUN.startScrap },
       mods: [], wins: 0, elites: 0, time: 0, broken: [], offers: [], choice: null, modOffers: [], shop: null, trail: [0],
     });
   }
 
   get state(): RunState { return this.s; }
+  get level(): number { return this.s.level ?? 0; }
+  /** Two of a team may attack at once. */
+  get attackers(): number { return this.s.fight >= RUN.pairsFrom || rulesOf(this.level).pairs ? 2 : 1; }
   get rig(): PlayerRigId { return this.s.rig; }
   get phase(): Phase { return this.s.phase; }
+  /** The fight at hand is against whoever ended the last run. */
+  get facingRival(): boolean { return this.encounter.foes.some((f) => !!f.stolen); }
+  /** After a loss: who will be waiting next time, and with what. */
+  grudge(report: FightReport): Rival | null {
+    if (this.s.phase !== 'lost' || !report.killer) return null;
+    return makeRival(report.killer, this.s.loadout.fittings, this.s.rival ?? null);
+  }
   get loadout(): Loadout { return this.s.loadout; }
   get encounter(): Encounter { return this.s.options[this.s.picked]!; }
   get maxHp(): number { return RIGS[this.s.rig].hp; }
@@ -128,16 +154,41 @@ export class Run {
     const s = this.s;
     if (s.phase !== 'fight') return false;
     const time = s.time + report.time;
+    if (report.escaped) {
+      this.toShop({ time, loadout: { ...this.damaged(s.loadout, report.lost ?? []), hp: Math.max(1, report.hp) } });
+      this.history = [];
+      return true;
+    }
     if (!report.won) return this.set({ phase: 'lost', time, loadout: { ...s.loadout, hp: Math.max(0, report.hp) } }, 'final');
     const { tier } = this.encounter;
     const loadout: Loadout = {
-      ...s.loadout, scrap: s.loadout.scrap + RUN.payout[tier], hp: Math.min(this.maxHp, report.hp + this.maxHp * RUN.healOnWin),
+      ...this.damaged(s.loadout, report.lost ?? []), scrap: s.loadout.scrap + RUN.payout[tier], hp: Math.min(this.maxHp, report.hp + this.maxHp * RUN.healOnWin * rulesOf(this.level).healShare),
     };
     const intact = report.parts.filter((p) => p.intact).map((p) => p.part);
     return this.set({
       phase: s.fight === RUN.boss ? 'crown' : 'salvage', time, loadout, wins: s.wins + 1, elites: s.elites + (tier === 'standard' ? 0 : 1),
-      broken: report.parts.filter((p) => !p.intact).map((p) => p.part), offers: this.salvageOffers(loadout, intact), choice: null,
+      broken: report.parts.filter((p) => !p.intact).map((p) => p.part), offers: this.withMend(loadout, this.salvageOffers(loadout, intact)), choice: null,
     }, 'final');
+  }
+
+  private withMend(l: Loadout, offers: Offer[]): Offer[] {
+    if (!l.broken.length) return offers;
+    const part = l.broken[this.worst(l)]!.part;
+    return [...offers.slice(0, -1), { kind: 'mend', part }, offers.at(-1)!];
+  }
+
+  /** What broke comes off the rig and joins the pile of things to mend. */
+  private damaged(l: Loadout, lost: Fitting[]): Loadout {
+    const gone = (f: Fitting) => lost.some((x) => x.mount === f.mount && x.part === f.part);
+    return { ...l, fittings: l.fittings.filter((f) => !gone(f)), broken: [...l.broken, ...l.fittings.filter(gone)] };
+  }
+
+  /** The broken part most worth having back: anything to fight with first, then the dearest. */
+  get worstLoss(): number { return this.worst(this.s.loadout); }
+
+  private worst({ broken, fittings }: Loadout): number {
+    const worth = (f: Fitting) => (!isArmed(fittings) && isArmed([f]) ? 1000 : 0) + PARTS[f.part].price;
+    return broken.reduce((best, f, i) => (best < 0 || worth(f) > worth(broken[best]!) ? i : best), -1);
   }
 
   private salvageOffers(loadout: Loadout, intact: PartId[]): Offer[] {
@@ -185,6 +236,7 @@ export class Run {
   /** The one-tap suggestion. Never pushes anything off the rig. */
   recommend(): Choice {
     const { offers, loadout } = this.s;
+    if (!isArmed(loadout.fittings) && this.plan({ kind: 'mend' }).ok) return { kind: 'mend' };
     const wanted = PREFERENCE[this.s.rig].filter((part) => offers.some((o) => o.kind === 'part' && o.part === part));
     for (const part of wanted) {
       const spot = this.spots(part).find((x) => x.mount !== 'store' && x.plan.ok && !x.plan.displaced);
@@ -204,6 +256,7 @@ export class Run {
     if (choice.kind === 'scrap') return { ok: true, displaced: null, loadout: { ...l, scrap: l.scrap + RUN.strip } };
     const offer = this.s.offers.find((o) => o.kind === choice.kind && (o.kind !== 'part' || (choice.kind === 'part' && o.part === choice.part)));
     if (!offer) return refuse('Not on offer.');
+    if (offer.kind === 'mend') return mend(this.s.rig, l, this.worstLoss);
     if (offer.kind === 'repair') return { ok: true, displaced: null, loadout: { ...l, hp: Math.min(this.maxHp, l.hp + offer.hp) } };
     if (choice.kind !== 'part') return refuse('Not on offer.');
     return this.put(l, choice.part, choice.mount);
@@ -277,7 +330,7 @@ export class Run {
   private toRoute(change: Partial<RunState>): boolean {
     const fight = this.s.fight + 1;
     return this.set({
-      ...change, phase: 'route', fight, options: encountersFor(this.s.seed, fight), picked: 0, choice: null, offers: [], broken: [], modOffers: [],
+      ...change, phase: 'route', fight, options: encountersFor(this.s.seed, fight, this.level, this.s.rival), picked: 0, choice: null, offers: [], broken: [], modOffers: [],
     }, 'remember');
   }
 
@@ -288,12 +341,12 @@ export class Run {
     return !needs || l.fittings.some((f) => f.part === needs) || l.spares.includes(needs);
   }
 
-  /** Up to three the player does not have, with at least one that works right away if there is any. */
+  /** Up to three the player does not have. Two of them work right away if there are that many. */
   private dealMods(): ModId[] {
     const rng = stream(this.s.seed, this.s.fight, 2);
     const left = MOD_IDS.filter((m) => !this.s.mods.includes(m)).map((m) => ({ m, k: rng() })).sort((a, b) => a.k - b.k).map((x) => x.m);
-    const first = left.find((m) => this.usable(m, this.s.loadout));
-    return first ? [first, ...left.filter((m) => m !== first)].slice(0, RUN.modChoices) : left.slice(0, RUN.modChoices);
+    const now = left.filter((m) => this.usable(m, this.s.loadout)).slice(0, RUN.modChoices - 1);
+    return [...now, ...left.filter((m) => !now.includes(m))].slice(0, RUN.modChoices);
   }
 
   /** Whether a modifier has the part it needs. */
@@ -310,7 +363,8 @@ export class Run {
     const rng = stream(s.seed, s.fight, 10 + rerolls);
     const owned = [...s.loadout.spares, ...s.loadout.fittings.map((f) => f.part)];
     // Things you lack come up first, but a second gun is a fair buy too.
-    const parts = PART_IDS.map((p) => ({ p, k: rng() + (owned.includes(p) ? 0.6 : 0) })).sort((a, b) => a.k - b.k).slice(0, RUN.shopParts).map((x) => x.p);
+    const deal = (from: PartId[], n: number) => from.map((p) => ({ p, k: rng() + (owned.includes(p) ? 0.6 : 0) })).sort((a, b) => a.k - b.k).slice(0, n).map((x) => x.p);
+    const parts = [...deal(GEAR_IDS, RUN.shopParts), ...deal(CHASSIS_IDS, RUN.shopChassis)];
     const mods = MOD_IDS.filter((m) => !s.mods.includes(m));
     return { parts, mod: mods.length ? mods[Math.floor(rng() * mods.length)]! : null, rerolls };
   }
@@ -354,6 +408,17 @@ export class Run {
     return this.short(RUN.repairPrice) ?? {
       ok: true, displaced: null, loadout: { ...l, scrap: l.scrap - RUN.repairPrice, hp: Math.min(this.maxHp, l.hp + this.maxHp * RUN.shopRepair) },
     };
+  }
+
+  planMend(): Plan {
+    const l = this.s.loadout;
+    if (this.s.phase !== 'shop') return refuse('Not now.');
+    return this.short(RUN.mendPrice) ?? mend(this.s.rig, { ...l, scrap: l.scrap - RUN.mendPrice }, this.worstLoss);
+  }
+
+  mendPart(): boolean {
+    const plan = this.planMend();
+    return plan.ok && this.set({ loadout: plan.loadout }, 'remember');
   }
 
   repair(): boolean {

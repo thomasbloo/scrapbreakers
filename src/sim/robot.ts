@@ -1,20 +1,21 @@
-import { PARTS, PART_RULES, actionsOf, type Fitting, type Mount, type PartId } from '../config/parts';
+import { PARTS, PART_RULES, actionsOf, isOutside, ownDurability, type Fitting, type Mount, type PartId } from '../config/parts';
 import { CANNON, type PrimaryKind, type RigDef } from '../config/tuning';
 import type { Vec2 } from './math';
 import type { HullBody } from './physics';
 
 export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
   | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck'
-  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend';
+  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn' | 'flee';
 
 /** Attacks in progress. Team mates wait their turn, and nothing steers mid-attack. */
 export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([
-  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl',
+  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl', 'swingwarn', 'pullwarn',
 ]);
 
 export interface RobotPart extends Fitting {
-  /** Remaining durability. Infinite for player gear, which cannot break yet. */
+  /** Remaining durability, and what it started with. Infinite for gear that cannot break. */
   durability: number;
+  full: number;
   intact: boolean;
   /** Seconds until it can act again: a saw's next bite, a blade's next sweep, a gun's next shot. */
   cooldown: number;
@@ -46,7 +47,14 @@ export interface Chain { root: number; via: string[] }
 /** One action button. The brake has no part behind it. */
 export interface Action { kind: PrimaryKind; part: RobotPart | null }
 
+/** Whose rules a robot's gear follows: never breaks, yours, or an opponent's. */
+export type Wear = 'none' | 'own' | 'loot';
+
+const toughness = (part: PartId, wear: Wear): number =>
+  (wear === 'none' ? Infinity : wear === 'own' ? ownDurability(part) : PARTS[part].durability ?? PART_RULES.durability);
+
 export class Robot {
+  /** Everything on the outside. Wheels and engines only show in `rig`. */
   readonly parts: RobotPart[];
   /** Buttons in order, at most two. */
   readonly actions: Action[];
@@ -93,6 +101,10 @@ export class Robot {
   burn = 0;
   sawn = 0;
   slip = false;
+  /** Burning fuel stuck to it: seconds left, time to the next tick, and whose it is. */
+  ablaze: { left: number; next: number; by: number; chain: Chain } | null = null;
+  /** Safe until then from the weight of whatever its magnet is pulling in. */
+  reelUntil = -1;
   /** Fight time of the last damage of any kind, and health its repair arm has given back. */
   hurtAt = 0;
   mended = 0;
@@ -101,6 +113,9 @@ export class Robot {
   /** When the whirl may next hit each robot. */
   whirlNext: number[] = [];
 
+  /** Mounts carrying something taken from the player in an earlier run. */
+  stolen: readonly Mount[] = [];
+
   intent: Intent = 'idle';
   /** Announced attack line, drawn on the floor. */
   chargeLine: { heading: number; length: number } | null = null;
@@ -108,10 +123,10 @@ export class Robot {
   intake: { on: boolean; half: number } | null = null;
 
   constructor(
-    public rig: RigDef, readonly index: number, readonly team: number, readonly hull: HullBody, fittings: Fitting[] = [], breakable = false,
+    public rig: RigDef, readonly index: number, readonly team: number, readonly hull: HullBody, readonly fittings: Fitting[] = [], wear: Wear = 'none',
   ) {
-    this.parts = fittings.map((f) => ({
-      part: f.part, mount: f.mount, durability: breakable ? PARTS[f.part].durability ?? PART_RULES.durability : Infinity, intact: true,
+    this.parts = fittings.filter(isOutside).map((f) => ({
+      part: f.part, mount: f.mount, durability: toughness(f.part, wear), full: toughness(f.part, wear), intact: true,
       cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, struck: [],
       turret: hull.heading, ammo: CANNON.magazine, reload: 0, aiming: false, charge: 0, held: false, heat: 0,
     }));

@@ -7,9 +7,9 @@ function buildId(): string {
   try {
     const sha = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim();
     const dirty = execSync('git status --porcelain', { encoding: 'utf8' }).trim() ? '+' : '';
-    return `M5-${sha}${dirty} ${date}`;
+    return `M6-${sha}${dirty} ${date}`;
   } catch {
-    return `M5-local ${date}`;
+    return `M6-local ${date}`;
   }
 }
 

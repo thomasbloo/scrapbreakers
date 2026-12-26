@@ -15,7 +15,7 @@ const count = (l: Loadout): Record<string, number> => {
 };
 
 describe('garage', () => {
-  const kit = (fittings: Loadout['fittings'], spares: PartId[] = []): Loadout => ({ hp: 50, fittings, spares, scrap: 0 });
+  const kit = (fittings: Loadout['fittings'], spares: PartId[] = []): Loadout => ({ hp: 50, fittings, spares, broken: [], scrap: 0 });
 
   it('refuses a build over 8 power and names a part whose removal is enough', () => {
     const full = kit([{ part: 'cannon', mount: 'roof' }, { part: 'saw', mount: 'left' }, { part: 'afterburner', mount: 'rear' }], ['saw']);

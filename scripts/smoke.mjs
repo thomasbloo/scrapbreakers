@@ -99,11 +99,14 @@ async function duelChecks() {
   await shot('menu');
   check('starts on Gladiator', (await state()).rig === 'gladiator');
   const hints = [];
-  for (const rig of ['gladiator', 'juggernaut', 'gunner']) {
+  for (const rig of ['gladiator', 'juggernaut', 'gunner', 'magpie']) {
     await page.tap(`[data-rig=${rig}]`);
     hints.push(await page.textContent('#hint'));
   }
-  check('control hint changes with the rig', new Set(hints).size === 3);
+  check('control hint changes with the rig', new Set(hints).size === 4);
+  check('a rig still to be earned cannot start a run', await page.isDisabled('#fight') && /Beat a boss/.test(hints[3]), hints[3]);
+  await page.tap('[data-rig=gladiator]');
+  check('the first rigs can', !(await page.isDisabled('#fight')) && await page.locator('#level').isHidden());
   const overflow = await page.evaluate(() => [...document.querySelectorAll('#menu button, #hint, #menu h1, #tagline')].filter((e) => {
     const r = e.getBoundingClientRect();
     return r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5;
@@ -298,7 +301,7 @@ async function runChecks() {
   s = await state();
   await page.waitForTimeout(300);
   await shot('shop');
-  check('fight 2 leads to the shop', s.run.phase === 'shop' && await page.locator('#stop .offer').count() === 6);
+  check('fight 2 leads to the shop', s.run.phase === 'shop' && await page.locator('#stop .offer').count() === 7);
   let bad = 0;
   for (const cell of await page.locator('#stop .offer:not(:disabled)').all()) {
     await cell.tap();
@@ -360,12 +363,17 @@ async function runChecks() {
   await page.waitForTimeout(200);
   await shot('run-lost');
   check('a loss ends the run and clears the save', s?.run.phase === 'lost' && s.saved === null && await inside('#result button, #figures') === 0);
+  check('the winner takes a part and will be back', /took your .* next run/.test(await page.textContent('#reason')), await page.textContent('#reason'));
   check('the best run is announced', await page.isVisible('#new-best'));
   await page.tap('#rematch');
   s = await state();
   check('a new run starts clean', s.run.fight === 1 && s.run.scrap === 10 && s.run.mods.length === 0 && s.run.fittings.length === 1 && s.robots[0].hp === 110);
   await reload();
   check('the record survives a reload', /Best: 6 wins/.test(await page.textContent('#tagline')), await page.textContent('#tagline'));
+  check('the boss opened level 2 and the Magpie', await page.isVisible('#level') && /Level 2/.test(await page.textContent('#level')) && !(await page.locator('[data-rig=magpie]').getAttribute('class')).includes('locked'));
+  check('the menu still fits', await inside('#menu button, #hint') === 0 && await clashes('#menu .corner button, #level, #menu footer button, .rig') === 0);
+  await page.tap('#level');
+  check('the level can be changed', /Level 1/.test(await page.textContent('#level')));
   await page.tap('#new-run');
   check('dropping a run asks first', await page.isVisible('#menu') && /Drop/.test(await page.textContent('#new-run')));
   await page.tap('#new-run');
@@ -398,7 +406,10 @@ async function crowdChecks() {
   check('a three-way has three robots', s.robots.length === 3);
   await leave();
   s = await visit('harvester', 'yard');
-  check('the Harvester shows its two motors, not its drum', await page.locator('.foe-parts div').count() === 2);
+  check('the Harvester shows its two motors, not its drum', await page.locator('.foe-row .foe-parts div').count() === 2);
+  await leave();
+  s = await visit('courier', 'switchyard');
+  check('the Courier fight counts down', s.enemy === 'courier' && /^0:(3|40)/.test(await page.textContent('#time')), await page.textContent('#time'));
   await leave();
   s = await visit('welded', 'sawmill');
   check('a Welder comes with a partner', s.robots.length === 3 && await inside('.foe-row, .intent') === 0);
@@ -419,7 +430,7 @@ async function garageChecks() {
   const pieces = '.socket, #garage .choice, #garage footer > *, #garage-acts button, #garage-stats, #garage-note';
   let bad = 0;
   const seen = new Set();
-  for (const slot of ['front', 'rear', 'roof', 'left', 'right']) {
+  for (const slot of ['front', 'rear', 'roof', 'left', 'right', 'wheels', 'engine']) {
     await page.tap(`[data-slot=${slot}]`);
     for (const choice of await page.locator('#garage .choice').all()) {
       seen.add(await choice.getAttribute('data-part'));
@@ -428,7 +439,7 @@ async function garageChecks() {
       bad += await page.evaluate(() => [...document.querySelectorAll('.socket, #garage .choice')].filter((e) => e.scrollWidth > e.clientWidth).length);
     }
   }
-  check('all thirteen parts can be browsed', seen.size === 13, seen.size);
+  check('all nineteen parts can be browsed', seen.size === 19, seen.size);
   check('every garage view fits 640 x 360 without overlap', bad === 0, bad);
   const fit = async (slot, name) => {
     await page.tap(`[data-slot=${slot}]`);
@@ -476,9 +487,9 @@ async function garageChecks() {
   await until((x) => x.mode === 'result');
   await page.tap('#change');
   await page.tap('#setup-back');
-  check('the result leads back to the garage with the build kept', await page.isVisible('#garage') && await page.locator('.socket.empty').count() === 2);
+  check('the result leads back to the garage with the build kept', await page.isVisible('#garage') && await page.locator('.socket.empty').count() === 4);
   await page.tap('#garage-stock');
-  check('Stock restores the original gear', await page.locator('.socket.empty').count() === 4);
+  check('Stock restores the original gear', await page.locator('.socket.empty').count() === 6);
   await page.tap('#garage-back');
   check('Back returns to the menu', await page.isVisible('#menu'));
   await page.tap('#duel');

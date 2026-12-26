@@ -1,6 +1,7 @@
 // Headless runs with scripted drivers. Guides tuning only.
-//   run-balance.ts <rig> [runs]            whole runs, up to fight 12
+//   run-balance.ts <rig> [runs] [level]    whole runs, up to fight 12
 //   run-balance.ts <rig> each [fights] [n,n]     every encounter on its own, at full health with stock gear
+import { rulesOf } from '../src/config/levels';
 import { RUN } from '../src/config/run';
 import { BLADE, CANNON, SIM, type PlayerRigId } from '../src/config/tuning';
 import { encounterName, specsFor, type Encounter } from '../src/run/encounters';
@@ -42,7 +43,7 @@ function makeDriver(skill: Skill, rng: () => number) {
     const lateral = dx * f.z - dz * f.x; // positive on the enemy's left
     const lane = ['telegraph', 'locked', 'charge'].includes(foe.intent);
     const cutting = ['spinup', 'press'].includes(foe.intent);
-    let goal: Vec2 = foe.pos;
+    let goal: Vec2 = foe.intent === 'flee' ? { x: foe.pos.x + f.x * r * 0.5, z: foe.pos.z + f.z * r * 0.5 } : foe.pos;
     let urgent = false;
     if (skill.dodge && lane) {
       side ||= lateral >= 0 ? 1 : -1;
@@ -53,7 +54,7 @@ function makeDriver(skill: Skill, rng: () => number) {
       side = 0;
       const gun = p.actions[0]?.kind === 'gun';
       if (skill.dodge && cutting) goal = gun ? { x: p.pos.x + dx, z: p.pos.z + dz } : { x: foe.pos.x + f.z * 2.4 - f.x, z: foe.pos.z - f.x * 2.4 - f.z };
-      else if (gun && r < 7) goal = { x: p.pos.x + dx, z: p.pos.z + dz };
+      else if (gun && r < 7 && foe.intent !== 'flee') goal = { x: p.pos.x + dx, z: p.pos.z + dz };
     }
     // Fire and chains: back off until it is over, sideways out of a flame.
     if (skill.dodge && ['spinwarn', 'whirl'].includes(foe.intent) && r < 6.5) {
@@ -93,15 +94,31 @@ function makeDriver(skill: Skill, rng: () => number) {
       const lean = Math.max(-1, Math.min(1.2, (r - 1.9) / 1.6));
       goal = { x: p.pos.x + (u.z * s + u.x * lean) * 4, z: p.pos.z + (-u.x * s + u.z * lean) * 4 };
     }
+    const layer = p.actions[0]?.kind === 'magnet';
+    let turnAway = false;
+    if (layer && !lane && !cutting && !urgent && foe.intent !== 'flee') {
+      // Close in, turn tail, boost, and pull whoever follows over what was left behind.
+      turnAway = r < 6.5;
+      const s = lateral >= 0 ? 1 : -1;
+      const swing = (r - 4.6) * 0.8;
+      goal = { x: p.pos.x + (dz * s - dx * swing) / r * 4, z: p.pos.z + (-dx * s - dz * swing) / r * 4 };
+    }
     goal = clampInside(goal, 1.4, d.zone);
     const h = headingOf(goal.x - p.pos.x, goal.z - p.pos.z) + wander;
     cmd.move = forward(h);
     const bearing = Math.abs(wrapAngle(headingOf(-dx, -dz) - p.heading));
-    cmd.boost = p.boostCooldown <= 0 && (urgent ? rng() < 0.3 : p.rig.spikes && bearing < 0.35 && r > 3 && r < 6.5 && rng() < skill.press);
+    cmd.boost = p.boostCooldown <= 0 && (urgent ? rng() < 0.3 : (p.rig.spikes || foe.intent === 'flee') && bearing < 0.35 && r > 3 && r < 6.5 && rng() < skill.press);
     if (p.actions[0]?.kind === 'slash') cmd.attack = r < BLADE.reach + 0.8 && bearing < 1.3 && rng() < skill.press;
     if (p.actions[0]?.kind === 'gun' && r < CANNON.range) {
-      cmd.aim = headingOf(-dx, -dz) + wander * 0.35;
+      const lead = foe.intent === 'flee' ? r / CANNON.speed : 0;
+      cmd.aim = headingOf(-dx + d.foe.vel.x * lead, -dz + d.foe.vel.z * lead) + wander * 0.35;
       cmd.fire = true;
+    }
+    if (layer) {
+      const n = forward(p.heading);
+      if (turnAway && p.boostCooldown <= 0 && (n.x * dx + n.z * dz) / r > -0.4 && insideMargin({ x: p.pos.x + n.x * 7.5, z: p.pos.z + n.z * 7.5 }, d.zone) > 0) cmd.boost = true;
+      cmd.attack = r < 7.5 && rng() < skill.press
+        && d.mines.filter((m) => m.owner === 0 && m.age > 0.5 && Math.hypot(m.pos.x - p.pos.x, m.pos.z - p.pos.z) < 8).length >= 2;
     }
     if (p.actions[0]?.kind === 'handbrake') cmd.hold = !lane && bearing > 1.2 && !(skill.dodge && ['spinwarn', 'whirl', 'intake', 'suck', 'ignite', 'burn', 'windup', 'spinup', 'press'].includes(foe.intent));
     if (skill.keep) {
@@ -122,11 +139,13 @@ await initPhysics();
 const rig = (process.argv[2] ?? 'gladiator') as PlayerRigId;
 const each = process.argv[3] === 'each';
 const N = Number(process.argv[each ? 4 : 3] ?? (each ? 16 : 24));
+/** Whole runs only: difficulty from 0. */
+const level = each ? 0 : Number(process.argv[4] ?? 0);
 const med = (a: number[]) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1]!.toFixed(0) : '-');
 
 function fight(e: Encounter, n: number, seed: number, skill: Skill, extra: Partial<DuelOptions> = {}) {
   const d = new Duel(rig, {
-    seed, countdown: 0, enemies: specsFor(e, n), freeForAll: e.freeForAll, arena: e.arena, attackers: n >= RUN.pairsFrom ? 2 : 1, ...extra,
+    seed, countdown: 0, enemies: specsFor(e, n), freeForAll: e.freeForAll, arena: e.arena, attackers: n >= RUN.pairsFrom ? 2 : 1, goal: e.goal, ...extra,
   });
   const drive = makeDriver(skill, makeRng(seed * 13 + 5));
   while (d.phase !== 'over') {
@@ -151,6 +170,15 @@ if (each) {
         if (list.length < N) met.set(key, [...list, e]);
       }
     }
+    if (n === RUN.rivalFight || n === RUN.boss) {
+      const { makeRival } = await import('../src/run/rival');
+      const { STOCK } = await import('../src/config/parts');
+      const ids = n === RUN.boss ? ['harvester', 'cyclone'] as const : ['rammer', 'sidewinder', 'marksman', 'torch', 'bruiser', 'drone'] as const;
+      for (const id of ids) {
+        const rival = makeRival(id, STOCK[rig], null);
+        if (rival) met.set(`Rival ${id}`, Array.from({ length: N }, (_, s) => encountersFor(s + 1, n, 0, rival).at(-1)!));
+      }
+    }
     for (const [key, list] of met) {
       for (const who of ['learner', 'practised', 'flanker']) {
         const secs: number[] = [];
@@ -172,13 +200,19 @@ if (each) {
     const reached: number[] = [];
     const scrap: number[] = [];
     const secs: number[] = [];
+    let fought = 0;
+    let lostParts = 0;
+    let bosses = 0;
     for (let seed = 1; seed <= N; seed++) {
-      const run = Run.start(rig, seed * 977);
+      const run = Run.start(rig, seed * 977, level);
       for (let guard = 0; guard < 200 && !run.over && run.state.wins < 12; guard++) {
         const s = run.state;
         if (s.phase === 'fight') {
-          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods });
-          run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage });
+          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods, wear: s.fight >= RUN.wearFrom, attackers: run.attackers, hurry: rulesOf(level).hurry });
+          fought += 1;
+          lostParts += r.lost.length;
+          run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, escaped: r.by === 'escaped' });
+          if (run.state.phase === 'crown') bosses += 1;
         } else if (s.phase === 'salvage') {
           run.choose(run.recommend());
           run.proceed();
@@ -186,6 +220,7 @@ if (each) {
         else if (s.phase === 'mods') run.takeMod(s.modOffers[0]!);
         else if (s.phase === 'shop') {
           scrap.push(s.loadout.scrap);
+          while (run.mendPart());
           while (run.loadout.hp < run.maxHp * 0.8 && run.repair());
           for (let i = 0; i < 3; i++) if (run.state.shop!.parts[i]) run.buyPart(i, run.bestSpot(run.state.shop!.parts[i]!));
           run.proceed();
@@ -198,6 +233,6 @@ if (each) {
       secs.push(run.state.time);
     }
     const past = (n: number) => `${Math.round((reached.filter((w) => w >= n).length / N) * 100)}%`.padStart(5);
-    console.log(rig.padEnd(11), name.padEnd(10), 'won at least', [1, 2, 3, 4, 5, 6, 9, 12].map((n) => `${n}:${past(n)}`).join(' '), ` fighting ${med(secs)} s`, ` scrap at shops ${med(scrap)}`);
+    console.log(rig.padEnd(11), name.padEnd(10), 'won at least', [1, 2, 3, 4, 5, 6, 9].map((n) => `${n}:${past(n)}`).join(' '), `boss ${Math.round((bosses / N) * 100)}%`, ` fighting ${med(secs)} s`, ` scrap at shops ${med(scrap)}`, ` own parts lost per fight ${(lostParts / fought).toFixed(2)}`);
   }
 }

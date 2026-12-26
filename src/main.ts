@@ -2,8 +2,10 @@ import './ui/style.css';
 import { FixedLoop } from './app/loop';
 import { loadSettings, saveSettings } from './app/settings';
 import { STOCK, type Fitting, type Mount } from './config/parts';
+import { rulesOf } from './config/levels';
 import { RUN } from './config/run';
-import type { PlayerRigId } from './config/tuning';
+import type { EnemyId, PlayerRigId } from './config/tuning';
+import type { Rival } from './run/rival';
 import { InputBinder } from './input/bind';
 import { buildCommand } from './input/commander';
 import { View } from './render/view';
@@ -15,7 +17,7 @@ import { initPhysics } from './sim/physics';
 import { $, Hud, WEAPON_NAMES } from './ui/hud';
 import { GarageScreen } from './ui/garage';
 import { SalvageScreen } from './ui/salvage';
-import { buildRigList, fillCrown, fillMenu, fillResult, showScreen } from './ui/screens';
+import { buildRigList, fillCrown, fillMenu, fillResult, isLocked, markLocked, showScreen } from './ui/screens';
 import { SetupScreen } from './ui/setup';
 import { StopScreen } from './ui/stops';
 import { Cues } from './audio/cues';
@@ -76,6 +78,11 @@ class App {
   private capped = 0;
   /** This run already set the record, possibly before it ended. */
   private runBest = false;
+  /** Highest level open, and the one picked for the next run. The first look at a new one is a suggestion. */
+  private unlocked = 0;
+  private level: number | null = null;
+  /** What this run's boss opened, so the screen can say it again after a trip away. */
+  private opened: number | null = null;
 
   constructor(private view: View) {
     this.input = new InputBinder($('surface'), {
@@ -126,6 +133,10 @@ class App {
       // A saved run is easy to lose with one stray tap, so ask on the button itself.
       if (b.textContent === 'New run') b.textContent = 'Drop old run?';
       else this.newRun();
+    });
+    $('level').addEventListener('click', () => {
+      this.level = ((this.level ?? 0) + 1) % (this.unlocked + 1);
+      fillMenu(this.files.loadRun(), this.files.loadRecord(), this.storage.lasting, this.level);
     });
     $('duel').addEventListener('click', () => this.openScreen('setup'));
     $('rematch').addEventListener('click', () => (this.run ? this.newRun() : this.fight()));
@@ -251,6 +262,10 @@ class App {
 
   private pick(id: PlayerRigId): void {
     this.rig = id;
+    // A locked rig can be tried, but a run needs one that is yours.
+    const locked = isLocked(id, this.unlocked);
+    $<HTMLButtonElement>('fight').disabled = locked && !this.files.loadRun();
+    $<HTMLButtonElement>('new-run').disabled = locked;
     this.markRig(id);
     this.view.showRig(id);
   }
@@ -262,7 +277,11 @@ class App {
     this.endDuel();
     this.hud.hide();
     const saved = this.files.loadRun();
-    fillMenu(saved, this.files.loadRecord(), this.storage.lasting);
+    const record = this.files.loadRecord();
+    this.unlocked = record.level;
+    this.level = Math.min(this.level ?? record.level, record.level);
+    fillMenu(saved, record, this.storage.lasting, this.level);
+    markLocked(isLocked('magpie', record.level));
     showScreen('menu');
     this.pick(saved?.rig ?? this.rig);
   }
@@ -300,7 +319,7 @@ class App {
   private newRun(): void {
     const old = this.files.loadRun();
     if (old) this.files.settle(old);
-    const run = Run.start(this.rig, this.debugSeed ?? (Date.now() + this.fights * 104729) >>> 0);
+    const run = Run.start(this.rig, this.debugSeed ?? (Date.now() + this.fights * 104729) >>> 0, this.level ?? 0, this.files.loadRecord().rival);
     this.files.saveRun(run.state);
     this.follow(run);
   }
@@ -313,6 +332,7 @@ class App {
   private follow(run: Run): void {
     this.testing = false;
     this.runBest = false;
+    this.opened = null;
     this.run = run;
     this.rig = run.rig;
     run.onChange = (s) => {
@@ -339,11 +359,16 @@ class App {
         this.openScreen('salvage');
         this.salvage.open(run);
         break;
-      case 'crown':
+      case 'crown': {
         this.openScreen('crown');
         this.view.showRig(this.rig, run.loadout.fittings);
-        fillCrown(run.state, this.isBest(run));
+        const opened = this.files.conquer(run.level);
+        // Suggest the new level next time.
+        if (opened !== null) this.level = opened;
+        this.opened = opened ?? this.opened;
+        fillCrown(run.state, this.isBest(run), this.opened);
         break;
+      }
       case 'banked':
         this.endDuel();
         this.hud.hide();
@@ -373,11 +398,12 @@ class App {
       const { fight, mods } = run.state;
       const e = run.encounter;
       Object.assign(options, {
-        enemies: specsFor(e, fight), freeForAll: e.freeForAll, arena: e.arena, mods, attackers: fight >= RUN.pairsFrom ? 2 : 1,
-        playerHp: run.loadout.hp, playerFittings: run.loadout.fittings,
+        enemies: specsFor(e, fight), freeForAll: e.freeForAll, arena: e.arena, mods, attackers: run.attackers, hurry: rulesOf(run.level).hurry, goal: e.goal,
+        playerHp: run.loadout.hp, playerFittings: run.loadout.fittings, wear: fight >= RUN.wearFrom,
       } satisfies DuelOptions);
     } else {
       Object.assign(options, this.setup.options);
+      options.wear = !!options.enemies;
       if (this.testing) options.playerFittings = this.builds[this.rig];
     }
     this.duel = new Duel(this.rig, options);
@@ -386,7 +412,10 @@ class App {
     const { arena } = this.duel;
     const round = !run ? '' : run.state.fight === RUN.boss ? 'Boss' : `Fight ${run.state.fight}`;
     const tip = arena.id !== 'yard' ? `${arena.name}. ${arena.hazard}.` : run ? 'Outlined parts can break. Any you spare are yours to take.' : '';
-    this.hud.start(this.duel, round, tip);
+    const { goal } = this.duel;
+    const task = goal === 'survive' ? 'Hold out until the clock stops.' : goal === 'heist' ? 'Wreck it before the clock stops. Spare the part on its tail.' : null;
+    const warned = task ? `${task} ${arena.hazard}.` : run?.state.fight === RUN.wearFrom ? `From here on your own parts can be knocked off too. ${arena.hazard}.` : tip;
+    this.hud.start(this.duel, round, warned);
     const [first, second] = this.duel.player.actions;
     this.input.touch.setKinds(first?.kind ?? 'none', second?.kind ?? 'none');
     $('quit').textContent = run ? (this.storage.lasting ? 'Save and quit' : 'Back to menu') : 'Change fight';
@@ -448,16 +477,30 @@ class App {
   private settle(r: DuelResult): void {
     this.input.clear();
     const run = this.run;
+    let rival: Rival | null = null;
     if (run) {
-      run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage });
+      const met = run.facingRival;
+      const report = { won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, killer: this.killer(r), escaped: r.by === 'escaped' };
+      run.finishFight(report);
+      rival = run.grudge(report);
+      if (rival || (met && report.won)) this.files.setRival(rival);
       if (run.phase !== 'lost') {
         this.showPhase();
         return;
       }
     }
     this.mode = 'result';
-    fillResult(r, this.duel!, run && { state: run.state, best: this.isBest(run) });
+    fillResult(r, this.duel!, run && { state: run.state, best: this.isBest(run), rival });
     showScreen('result');
+  }
+
+  /** Who gets the credit for wrecking the player: the last to hit, else whoever is still standing. */
+  private killer(r: DuelResult): EnemyId | null {
+    if (r.winner === 0) return null;
+    const { robots } = this.duel!;
+    const by = robots[r.finalHit[0]?.source ?? 0];
+    const it = by && by.index > 0 && by.rig.id !== 'welder' ? by : robots.find((x) => x.index > 0 && !x.dead && x.rig.id !== 'welder');
+    return (it?.rig.id as EnemyId | undefined) ?? null;
   }
 
   private frame = (now: number): void => {

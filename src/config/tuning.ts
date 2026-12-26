@@ -1,7 +1,7 @@
 // Every gameplay number lives here. Units: metres, seconds, degrees, HP.
 
-export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner';
-export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'torch' | 'welder' | 'drone' | 'bruiser' | 'bulwark' | 'harvester' | 'cyclone';
+export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner' | 'magpie';
+export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'torch' | 'welder' | 'drone' | 'bruiser' | 'bulwark' | 'harvester' | 'cyclone' | 'courier';
 export type RigId = PlayerRigId | EnemyId;
 /** What an action button does. The brake belongs to a chassis, the rest to equipment. */
 export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'shove' | 'magnet' | 'flame' | 'spin' | 'none';
@@ -29,9 +29,29 @@ export interface RigDef {
   armor?: Partial<Record<'front' | 'left' | 'right' | 'rear', number>>;
   /** Share of cannon damage a bullet screen on the nose stops. */
   screen?: number;
+  /** Mines this rig lays hit this much harder. */
+  mineScale?: number;
+  /** What fitted wheels and engine do. Missing on a plain chassis. */
+  drive?: DriveKit;
   signature: string;
   hint: string;
 }
+
+/** Multipliers on ordinary driving. */
+export interface DriveKit {
+  accel: number;
+  brake: number;
+  /** How fast a sideways slide dies. */
+  grip: number;
+  /** How far shoves and pulls move it. */
+  push: number;
+  /** How heavy it feels to whoever it rams. */
+  ram: number;
+  /** Oil makes no difference. */
+  sure: boolean;
+}
+
+export const PLAIN_DRIVE: DriveKit = { accel: 1, brake: 1, grip: 1, push: 1, ram: 1, sure: false };
 
 export const RIGS: Record<RigId, RigDef> = {
   gladiator: {
@@ -57,6 +77,14 @@ export const RIGS: Record<RigId, RigDef> = {
     brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 },
     signature: 'Roof cannon',
     hint: 'Hold and drag GUN to aim: full damage. A quick tap aims itself but hits softer.',
+  },
+  magpie: {
+    id: 'magpie', name: 'Magpie', hp: 110, mass: 8, maxSpeed: 12, turnDeg: 300,
+    half: { x: 0.8, z: 1.05 },
+    boost: { mult: 1.5, duration: 0.26, cooldown: 1.6, steer: 2.4, grip: 30 },
+    brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 }, mineScale: 2.1,
+    signature: 'Magnet and mines',
+    hint: 'Every BOOST drops a mine. Lay two or three, then PULL to slam them into your target.',
   },
   rammer: {
     id: 'rammer', name: 'Rammer', hp: 220, mass: 11, maxSpeed: 7, turnDeg: 190,
@@ -101,6 +129,13 @@ export const RIGS: Record<RigId, RigDef> = {
     brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
     signature: 'Repairs others', hint: '',
   },
+  courier: {
+    id: 'courier', name: 'Courier', hp: 120, mass: 8, maxSpeed: 7.2, turnDeg: 250,
+    half: { x: 0.78, z: 1.15 },
+    boost: { mult: 1.75, duration: 0.4, cooldown: 3.6, steer: 1, grip: 20 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Runs away', hint: '',
+  },
   drone: {
     id: 'drone', name: 'Drone', hp: 65, mass: 5, maxSpeed: 8, turnDeg: 270,
     half: { x: 0.62, z: 0.85 },
@@ -142,7 +177,9 @@ export const RIGS: Record<RigId, RigDef> = {
 
 export const BOSSES: EnemyId[] = ['harvester', 'cyclone'];
 
-export const PLAYER_RIGS: PlayerRigId[] = ['gladiator', 'juggernaut', 'gunner'];
+export const PLAYER_RIGS: PlayerRigId[] = ['gladiator', 'juggernaut', 'gunner', 'magpie'];
+/** Has to be earned: beat a boss with any other rig. */
+export const SECRET_RIG: PlayerRigId = 'magpie';
 
 export const SIM = { dt: 1 / 60, maxCatchUpSteps: 5 };
 
@@ -182,13 +219,23 @@ export const SHOVE = {
   windup: 0.07, extended: 0.3, halfArcDeg: 32, reach: 2.95, damage: 6, speed: 13, stagger: 0.5, recoil: 2.5, cooldown: 2,
 };
 
-export const MAGNET = { duration: 0.6, range: 8, accel: 62, speed: 9, gap: 2.4, cooldown: 5 };
+export const MAGNET = { duration: 0.6, range: 8, accel: 62, speed: 9, gap: 2.4, cooldown: 5, mineSpeed: 15, cushion: 0.4 };
 
 /** Hold it on something close. Burning too long locks it until it is cold again. */
 export const FLAME = { range: 3.9, halfDeg: 20, damage: 4, interval: 0.15, burn: 1.8, cool: 2 };
 
 /** A chain that clears the space all round. Reach is from the centre of the robot. */
 export const FLAIL = { windup: 0.12, duration: 1.05, radius: 3, damage: 8, interval: 0.32, push: 4.5, stagger: 0.16, cooldown: 3.4 };
+
+/** Runs for it. Boosts when you are this close, and looks this far ahead for a way out. */
+export const COURIER_AI = { scare: 4.2, look: 4.5 };
+
+/** Fights with a clock. Hold out until it stops, or wreck the Courier before it does. */
+export const GOALS = { survive: { time: 45 }, heist: { time: 40 } };
+export type Goal = keyof typeof GOALS;
+
+/** A rival with your weapon: seconds of warning, seconds between uses, and what it hits for against your own. */
+export const THIEF = { first: 5, warn: 0.75, rest: 5, turnDeg: 150, aimDeg: 75, blade: 0.6, shots: 3 };
 
 /** Works only while nobody touches you. `max` is per fight. */
 export const REPAIR = { wait: 4, rate: 4, max: 24, range: 8, allyRate: 6, allyPause: 1.2 };

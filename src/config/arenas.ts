@@ -1,10 +1,12 @@
 // Arena layouts and hazards. Units as in tuning.ts. Every layout is mirrored, so neither start is better.
 
-export type ArenaId = 'yard' | 'containers' | 'depot' | 'foundry' | 'furnace' | 'refinery' | 'sawmill' | 'pit';
+export type ArenaId = 'yard' | 'containers' | 'depot' | 'foundry' | 'furnace' | 'refinery' | 'sawmill' | 'switchyard' | 'pit';
 
 export interface Rect { x: number; z: number; hx: number; hz: number }
-/** A patch of floor that warns, then hurts, on a fixed clock. */
-export interface ZoneDef extends Rect { kind: 'press' | 'vent'; offset: number }
+/** A patch of floor that warns, then hurts, on a fixed clock. A manual one waits for a switch instead. */
+export interface ZoneDef extends Rect { kind: 'press' | 'vent'; offset: number; manual?: boolean }
+/** A plate in the floor. Whoever drives onto it sets off one press, or lights one pool of oil. */
+export interface SwitchDef { x: number; z: number; zone?: number; slick?: number }
 export interface BeltDef extends Rect { vx: number; vz: number }
 
 /** A blade that runs back and forth between two ends of a slot in the floor. */
@@ -25,9 +27,10 @@ export interface ArenaDef {
   /** Oil: no grip, and it burns. */
   slicks: Rect[];
   tracks: TrackDef[];
+  switches: SwitchDef[];
 }
 
-const plain = { scale: 1, spikedWalls: false, blocks: [], barrels: [], zones: [], belts: [], slicks: [], tracks: [] };
+const plain = { scale: 1, spikedWalls: false, blocks: [], barrels: [], zones: [], belts: [], slicks: [], tracks: [], switches: [] };
 
 export const ARENAS: Record<ArenaId, ArenaDef> = {
   yard: { ...plain, id: 'yard', name: 'Scrapyard', hazard: 'Open floor, no hazards' },
@@ -67,6 +70,18 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
     ...plain, id: 'sawmill', name: 'Sawmill', hazard: 'Saws run along floor slots',
     tracks: [{ x: -3.4, z0: -7.6, z1: 7.6, offset: 0 }, { x: 3.4, z0: -7.6, z1: 7.6, offset: 0.5 }],
   },
+  switchyard: {
+    ...plain, id: 'switchyard', name: 'Switchyard', hazard: 'Drive over a switch to drop its press or light the oil',
+    zones: [
+      { kind: 'press', x: 0, z: 5.7, hx: 1.9, hz: 1.8, offset: 0, manual: true },
+      { kind: 'press', x: 0, z: -5.7, hx: 1.9, hz: 1.8, offset: 0, manual: true },
+    ],
+    slicks: [{ x: 0, z: 0, hx: 2.6, hz: 1.6 }],
+    switches: [
+      { x: -3.9, z: 5.7, zone: 0 }, { x: 3.9, z: 5.7, zone: 0 }, { x: -3.9, z: -5.7, zone: 1 }, { x: 3.9, z: -5.7, zone: 1 },
+      { x: 0, z: 2.75, slick: 0 }, { x: 0, z: -2.75, slick: 0 },
+    ],
+  },
   pit: { ...plain, id: 'pit', name: 'Spiked pit', hazard: 'Small ring. Its spiked walls hurt far more', scale: 0.7, spikedWalls: true },
 };
 
@@ -81,14 +96,25 @@ export const BARREL = { radius: 0.45, lightSpeed: 3, fuse: 0.55, blast: 3.1, dam
 export const OIL = { accel: 0.45, brake: 0.25, slide: 0.16, catch: 0.6, burn: 3.2, rest: 5, damage: 4, interval: 0.25 };
 /** `period` is there and back. */
 export const TRACK = { period: 6.4, radius: 0.72, damage: 10, push: 7, stagger: 0.22, cooldown: 0.55 };
+/** `notice` is how much of the warning passes before a driver looks up: a press nobody expected can catch them. */
+export const SWITCH = { radius: 0.62, warn: 0.8, rest: 3, notice: 0.5 };
 /** Spiked walls start hurting sooner and hurt more. */
 export const SPIKED_WALL = { minSpeed: 4.5, perSpeed: 2.6, max: 26 };
 
 export type ZonePhase = 'idle' | 'warn' | 'live';
 
-/** Where a zone is in its cycle, with 0..1 progress through that phase. The same answer drives damage, drawing and drivers. */
-export function zoneState(z: ZoneDef, time: number): { phase: ZonePhase; t: number } {
+/**
+ * Where a zone is in its cycle, with 0..1 progress through that phase. The same answer drives damage, drawing and drivers.
+ * `fired` is when a switch last set off a manual one.
+ */
+export function zoneState(z: ZoneDef, time: number, fired = -Infinity): { phase: ZonePhase; t: number } {
   const c = z.kind === 'press' ? PRESS : VENT;
+  if (z.manual) {
+    const since = time - fired;
+    if (since < SWITCH.warn) return { phase: 'warn', t: since / SWITCH.warn };
+    if (since < SWITCH.warn + c.down) return { phase: 'live', t: (since - SWITCH.warn) / c.down };
+    return { phase: 'idle', t: Math.min(1, (since - SWITCH.warn - c.down) / SWITCH.rest) };
+  }
   const rest = c.period - c.warn - c.down;
   const at = (time + z.offset) % c.period;
   if (at < rest) return { phase: 'idle', t: at / rest };

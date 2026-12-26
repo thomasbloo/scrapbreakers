@@ -1,12 +1,12 @@
 import { MODS } from '../config/mods';
-import { PARTS, PART_RULES } from '../config/parts';
+import { PARTS } from '../config/parts';
 import { RUN } from '../config/run';
 import { BLADE, CANNON, COIL, FLAIL, MAGNET, REPAIR, SHOVE, type RigDef } from '../config/tuning';
 import type { TouchController } from '../input/touch';
 import type { View } from '../render/view';
 import type { Duel, HitInfo, SimEvent, WeaponId } from '../sim/duel';
 import { clamp } from '../sim/math';
-import type { Action, Intent, Robot } from '../sim/robot';
+import type { Action, Intent, Robot, RobotPart } from '../sim/robot';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -34,6 +34,8 @@ const INTENTS: Record<Intent, [text: string, cls: string]> = {
   aim: ['Taking aim', 'warn'], aimlock: ['Aim locked, move!', 'danger'], fire: ['Firing', 'danger'], reload: ['Reloading, rush it!', 'open'],
   windup: ['Winding up a shove', 'warn'], shove: ['Shoving', 'danger'],
   ignite: ['Lighting up, get clear!', 'warn'], burn: ['Breathing fire, get behind!', 'danger'],
+  swingwarn: ['Swinging your arm, dodge!', 'warn'], pullwarn: ['Pull coming, get away!', 'warn'],
+  flee: ['Getting away', ''],
   spinwarn: ['Spinning up, back off!', 'warn'], whirl: ['Lead it into a wall!', 'danger'], mend: ['Repairing its partner', 'warn'],
   intake: ['Intake starting, get out!', 'warn'], suck: ['Pulling you in, boost!', 'danger'],
 };
@@ -46,6 +48,7 @@ class Cached {
     this.seen.set(key, value);
     apply(value);
   }
+  forget(key: string): void { this.seen.delete(key); }
   reset(): void { this.seen.clear(); }
 }
 
@@ -88,17 +91,17 @@ export class Hud {
     const rig: RigDef = duel.player.rig;
     $('me-name').textContent = rig.name;
     this.listFoes(duel);
+    $('me-parts').innerHTML = this.chips(duel.player.parts.filter((p) => Number.isFinite(p.full)));
     const actions = duel.player.actions;
     this.buttons.forEach((el, i) => {
       const kind = actions[i]?.kind;
       el.hidden = !kind;
+      el.classList.remove('gone');
       el.querySelector('.icon')!.innerHTML = kind ? ICONS[kind]! : '';
       el.querySelector('label')!.textContent = kind ? LABELS[kind]! : '';
       el.querySelector<HTMLElement>('.pips')!.hidden = kind !== 'gun';
     });
-    const automatic = [rig.spikes && ['spikes', 'Spikes'], duel.player.has('saw') && ['saw', 'Saw'],
-      duel.player.has('coil') && ['coil', 'Coil'], duel.player.has('mines') && ['mines', 'Mines'], duel.player.has('repair') && ['repair', 'Repair']].filter(Boolean) as [string, string][];
-    this.passive.innerHTML = automatic.map(([id, name]) => `<div data-id="${id}">${name}<em>auto</em></div>`).join('');
+    this.listLamps(duel.player);
     this.passive.classList.toggle('high', actions[0]?.kind === 'gun');
     this.passive.classList.toggle('top', actions.length > 1);
     $('round').textContent = round;
@@ -117,9 +120,25 @@ export class Hud {
     this.foes.innerHTML = list.map((r) => `<div class="foe-row" data-index="${r.index}">
       <div class="who"><b class="foe-name">${r.rig.name}</b><span></span></div>
       <div class="hp"><i class="lag"></i><i class="fill"></i></div>
-      <div class="foe-parts">${several ? '' : r.parts.filter((p) => p.part !== 'drum')
-        .map((p) => `<div data-mount="${p.mount}">${PARTS[p.part].name}<i></i></div>`).join('')}</div>
+      <div class="foe-parts">${several ? '' : this.chips(r.parts.filter((p) => p.part !== 'drum'))}</div>
       <div class="note intent"></div></div>`).join('');
+  }
+
+  private chips(parts: RobotPart[]): string {
+    return parts.map((p) => `<div data-mount="${p.mount}">${PARTS[p.part].name}<i></i></div>`).join('');
+  }
+
+  /** How much each part has left. */
+  private wear(r: Robot, holder: HTMLElement): void {
+    for (const part of r.parts) {
+      const el = holder.querySelector<HTMLElement>(`[data-mount=${part.mount}]`);
+      if (!el) continue;
+      const left = part.intact ? clamp(part.durability / part.full, 0, 1) : 0;
+      this.cache.set(`part${r.index}-${part.mount}`, left.toFixed(2), () => {
+        el.className = !part.intact ? 'lost' : left < 0.6 ? 'worn' : '';
+        el.querySelector('i')!.style.transform = `scaleX(${left})`;
+      });
+    }
   }
 
   private updateFoe(duel: Duel, r: Robot): void {
@@ -136,15 +155,7 @@ export class Hud {
       const [text, cls] = INTENTS[v as Intent];
       row.querySelector('.intent')!.innerHTML = text ? `<span class="${cls}"><b>${text}</b></span>` : '';
     });
-    for (const part of r.parts) {
-      const el = row.querySelector<HTMLElement>(`[data-mount=${part.mount}]`);
-      if (!el) continue;
-      const left = part.intact ? clamp(part.durability / (PARTS[part.part].durability ?? PART_RULES.durability), 0, 1) : 0;
-      c.set(`part${r.index}-${part.mount}`, left.toFixed(2), () => {
-        el.className = !part.intact ? 'lost' : left < 0.6 ? 'worn' : '';
-        el.querySelector('i')!.style.transform = `scaleX(${left})`;
-      });
-    }
+    this.wear(r, row);
   }
 
   hide(): void { this.root.hidden = true; }
@@ -159,13 +170,46 @@ export class Hud {
         if (r.out) this.float(view, r.pos.x, r.pos.z, `${r.rig.name} down`, 'info', 24);
         else this.say('Knockout', '', 2);
       } else if (e.type === 'mod') this.float(view, e.at.x, e.at.z, MODS[e.mod].name, 'mod', 18);
-      else if (e.type === 'result' && e.result.by === 'decision') this.say('Time', '', 1);
+      else if (e.type === 'result' && e.result.by !== 'knockout') {
+        this.say(e.result.by === 'endured' ? 'You held out' : e.result.by === 'escaped' ? 'It got away' : 'Time', '', 1.6);
+      }
       else if (e.type === 'partBroken') {
-        this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} destroyed`, 'part', 22);
-      } else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
+        this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} ${e.robot ? 'destroyed' : 'lost'}`, e.robot ? 'part' : 'hurt', 22);
+        if (e.robot === 0) this.loseControl(duel);
+      } else if (e.type === 'partBack') this.regain(duel);
+      else if (e.type === 'unarmed') this.say('No weapons left', 'Ram its sides. Your bent brackets cut like spikes.', 2.8);
+      else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
       else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, e.reason === 'arc' ? 'Turn the gun side to it' : 'Out of range', 'info', 17);
       else if (e.type === 'hit') this.hit(e.hit, view);
     }
+  }
+
+  /** A button or lamp whose part has gone says so and goes dark. */
+  private loseControl(duel: Duel): void {
+    const p = duel.player;
+    p.actions.forEach((a, i) => {
+      if (!a.part || a.part.intact) return;
+      this.buttons[i]!.classList.add('gone');
+      this.buttons[i]!.querySelector('label')!.textContent = 'Lost';
+    });
+    this.listLamps(p);
+  }
+
+  /** The field weld put something back. */
+  private regain(duel: Duel): void {
+    duel.player.actions.forEach((a, i) => {
+      if (!a.part?.intact) return;
+      this.buttons[i]!.classList.remove('gone');
+      this.buttons[i]!.querySelector('label')!.textContent = LABELS[a.kind]!;
+    });
+    this.listLamps(duel.player);
+  }
+
+  private listLamps(p: Robot): void {
+    const automatic = [p.rig.spikes && ['spikes', 'Spikes'], p.has('saw') && ['saw', 'Saw'],
+      p.has('coil') && ['coil', 'Coil'], p.has('mines') && ['mines', 'Mines'], p.has('repair') && ['repair', 'Repair']].filter(Boolean) as [string, string][];
+    this.passive.innerHTML = automatic.map(([id, name]) => `<div data-id="${id}">${name}<em>auto</em></div>`).join('');
+    for (const [id] of automatic) this.cache.forget(id);
   }
 
   /** Shake a button that was pressed while recharging, so the press is not a mystery. */
@@ -221,13 +265,15 @@ export class Hud {
       $('me-fill').style.transform = $('me-lag').style.transform = `scaleX(${v})`;
       $('me-hp').textContent = `${Math.ceil(p.hp)}`;
     });
+    this.wear(p, $('me-parts'));
     for (const r of duel.robots) if (r.index > 0) this.updateFoe(duel, r);
     c.set('low', String(p.hp / p.rig.hp < 0.3), (v) => this.root.classList.toggle('low', v === 'true'));
 
-    const t = Math.floor(duel.time + 1e-6);
+    // Fights with a clock count down, the rest count up.
+    const t = duel.goal ? Math.ceil(duel.timeLeft - 1e-6) : Math.floor(duel.time + 1e-6);
     c.set('clock', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, (v) => {
       $('time').textContent = v;
-      $('clock').classList.toggle('over', duel.time >= duel.overtimeAt);
+      $('clock').classList.toggle('over', duel.goal ? duel.timeLeft < 10 : duel.time >= duel.overtimeAt);
     });
 
     this.control(this.boost, 'boost', 1 - p.boostCooldown / p.rig.boost.cooldown, p.boostCooldown <= 0, touch.boostDown);
