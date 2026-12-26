@@ -1,4 +1,5 @@
 import { TRACK, inRect, sawAt } from '../config/arenas';
+import { MIND } from '../config/tempers';
 import {
   BOSS_CHASE, BRUISER_AI as BR, COURIER_AI as CO, CANNON, CYCLONE_AI as CY, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW, TORCH_AI as TO, WELDER_AI as WE,
 } from '../config/tuning';
@@ -95,7 +96,7 @@ export function steerClear(duel: Duel, self: Robot, cmd: Command): void {
   cmd.move = { x: (x / l) * mag, z: (z / l) * mag };
 }
 
-function driveTo(self: Robot, to: Vec2, cmd: Command, power: number, mayReverse = false): void {
+export function driveTo(self: Robot, to: Vec2, cmd: Command, power: number, mayReverse = false): void {
   const dx = to.x - self.pos.x;
   const dz = to.z - self.pos.z;
   const d = Math.hypot(dx, dz) || 1;
@@ -114,7 +115,7 @@ export function turnSlowly(self: Robot, err: number, cmd: Command, degPerSec: nu
 export const bearingTo = (self: Robot, to: Vec2) => wrapAngle(headingOf(to.x - self.pos.x, to.z - self.pos.z) - self.heading);
 
 /** Pull clear of a clinch: whichever way is open, in reverse if that is quicker. */
-function breakAway(duel: Duel, self: Robot, foe: Target, cmd: Command): void {
+export function breakAway(duel: Duel, self: Robot, foe: Target, cmd: Command): void {
   self.intent = 'reposition';
   const away = headingOf(self.pos.x - foe.pos.x, self.pos.z - foe.pos.z);
   let best = -Infinity;
@@ -142,10 +143,13 @@ export class RammerAI implements Controller {
   private goal: Vec2 = { x: 0, z: 0 };
   private telegraphStart = 0;
   private chargeStart = 0;
+  private from = { x: 0, z: 0, heading: 0 };
   private anchor: Vec2 | null = null;
   private anchorAge = 0;
   /** Set after a failed attempt to make room: the next charge comes at any range. */
   private cornered = false;
+  /** Seconds left of running on after a miss. */
+  private over = 0;
 
   private enter(state: State): void {
     this.state = state;
@@ -176,17 +180,18 @@ export class RammerAI implements Controller {
           self.intent = 'approach';
           driveTo(self, target, cmd, 1);
           if (this.isStuck(self, dt)) this.beginReposition(duel, self, foe);
-        } else if (range < AI.lineUpMin && !tight && !this.cornered) {
+        } else if (range < AI.lineUpMin && !tight && !this.cornered && !(self.mind!.eager && range > 2.7)) {
           this.beginReposition(duel, self, foe);
         } else {
           self.intent = 'lineup';
           // Turn on the spot, creeping forward only while far out.
           driveTo(self, target, cmd, range > AI.idealRange + 0.8 ? 0.55 : 0.001);
-          if (duel.time > AI.openingGrace && Math.abs(bearing) < AI.aimToleranceDeg * DEG && self.stagger <= 0 && self.boostCooldown <= 0 && duel.mayAttack(self)) {
+          if (duel.time > AI.openingGrace && Math.abs(bearing) < (AI.aimToleranceDeg + (self.mind!.eager ? 5 : 0)) * DEG && self.stagger <= 0 && self.boostCooldown <= 0
+            && self.mind!.ready(self, foe) && duel.mayAttack(self)) {
             this.enter('telegraph');
             this.telegraphStart = duel.time;
             this.cornered = false;
-          } else if (this.t > 2.5) {
+          } else if (this.t > 2.5 && self.intent === 'lineup') {
             this.beginReposition(duel, self, foe);
           }
         }
@@ -197,7 +202,7 @@ export class RammerAI implements Controller {
         const lockAt = AI.telegraph - AI.locked;
         if (this.t < lockAt) {
           self.intent = 'telegraph';
-          const target = this.leadPoint(self, foe, zone);
+          const target = self.mind!.expect(self.pos, this.leadPoint(self, foe, zone));
           const err = wrapAngle(headingOf(target.x - self.pos.x, target.z - self.pos.z) - self.heading);
           turnSlowly(self, err, cmd, AI.trackDegPerSec);
         } else {
@@ -216,6 +221,7 @@ export class RammerAI implements Controller {
         } else if (this.t >= AI.telegraph) {
           cmd.boost = true;
           this.chargeStart = duel.time;
+          this.from = { ...self.pos, heading: self.heading };
           this.enter('charge');
           self.intent = 'charge';
         }
@@ -226,14 +232,26 @@ export class RammerAI implements Controller {
         self.intent = 'charge';
         self.chargeLine = null;
         const ended = this.t > dt * 1.5 && !self.boosting;
-        if (ended || self.lastImpactAt >= this.chargeStart) this.enter('recover');
+        if (ended || self.lastImpactAt >= this.chargeStart) {
+          self.mind!.learn(this.from, this.from.heading, foe.pos);
+          // Dodged clean, it may be going too fast to stop. Never with you still ahead of it.
+          this.over = self.lastImpactAt < this.chargeStart && Math.abs(bearingTo(self, foe.pos)) > 50 * DEG && self.mind!.overruns() ? MIND.overrunTime : 0;
+          this.enter('recover');
+        }
         break;
       }
 
       case 'recover': {
         // Engine flooded: no drive at all. This is the player's window.
         self.intent = 'recover';
-        if (this.t >= AI.recover) {
+        if (this.over > 0) {
+          this.over -= dt;
+          this.t = 0;
+          self.intent = 'overrun';
+          cmd.move = forward(self.heading);
+          if (self.wall) this.over = 0;
+        }
+        if (this.t >= AI.recover * self.mind!.rest) {
           if (range < AI.lineUpMin + 0.8 || insideMargin(self.pos, duel.arena.scale) < 2) this.beginReposition(duel, self, foe);
           else this.enter('lineup');
         }
@@ -292,12 +310,14 @@ export class RammerAI implements Controller {
 
 /**
  * Circles with its saw side toward the player, spins the saw up, leans in to
- * cut, then jams. It has nothing on its left, so turning inside it is safe.
+ * cut, then jams. It has nothing on its left, so turning inside it is safe. Once the
+ * saw is gone it stops pretending and rams.
  */
 export class SidewinderAI implements Controller {
   private state: 'orbit' | 'telegraph' | 'press' | 'recover' = 'orbit';
   private t = 0;
   private wait = 1;
+  private disarmed = new RammerAI();
 
   private enter(state: SidewinderAI['state']): void {
     this.state = state;
@@ -308,7 +328,7 @@ export class SidewinderAI implements Controller {
     this.t += dt;
     const cmd = idleCommand();
     const range = dist(self.pos, foe.pos);
-    const armed = self.has('saw');
+    if (!self.has('saw') && this.state !== 'recover' && self.parts.length) return this.disarmed.think(duel, self, foe, dt);
     self.sawRunning = this.state !== 'recover';
 
     switch (this.state) {
@@ -316,7 +336,7 @@ export class SidewinderAI implements Controller {
         self.intent = range > SW.orbit + 3 ? 'approach' : 'circle';
         circle(duel, self, foe, SW.orbit, 0.95, cmd);
         if (range > SW.orbit + 5) cmd.boost = self.boostCooldown <= 0;
-        if (duel.time > SW.openingGrace && this.t > this.wait && range < SW.orbit + 2.2 && duel.mayAttack(self)) this.enter('telegraph');
+        if (duel.time > SW.openingGrace && this.t > this.wait * self.mind!.wait && range < SW.orbit + 2.2 && self.mind!.ready(self, foe) && duel.mayAttack(self)) this.enter('telegraph');
         break;
       case 'telegraph':
         self.intent = 'spinup';
@@ -325,15 +345,14 @@ export class SidewinderAI implements Controller {
         break;
       case 'press':
         self.intent = 'press';
-        // Without the saw it can only barge past.
         // Ease off once touching so the teeth stay in.
-        circle(duel, self, foe, armed ? 1.6 : 0.6, range < 3 ? 0.75 : 1, cmd);
+        circle(duel, self, foe, 1.6, range < 3 ? 0.75 : 1, cmd);
         if (range > 4 && this.t < 0.6) cmd.boost = self.boostCooldown <= 0;
         if (this.t >= SW.press) this.enter('recover');
         break;
       case 'recover':
         self.intent = 'recover';
-        if (this.t >= SW.recover) {
+        if (this.t >= SW.recover * self.mind!.rest) {
           this.wait = SW.orbitTime[0] + duel.rng() * (SW.orbitTime[1] - SW.orbitTime[0]);
           this.enter('orbit');
         }
@@ -383,6 +402,7 @@ export class MarksmanAI implements Controller {
   private bursts = 0;
   private line = 0;
   private ammoBefore = 0;
+  private from: Vec2 = { x: 0, z: 0 };
 
   private enter(state: MarksmanAI['state']): void {
     this.state = state;
@@ -404,12 +424,18 @@ export class MarksmanAI implements Controller {
         // Too close for comfort: lunge along the circle, leaving a mine if it has any.
         if (range < 4 && self.boostCooldown <= 0) cmd.boost = true;
         const lined = Math.abs(wrapAngle(leadHeading(self, foe) - self.heading - Math.PI / 2)) < (CANNON.sideArcDeg / 2 - 12) * DEG;
-        if (duel.time > MM.openingGrace && this.t > this.wait && lined && range < CANNON.range - 1.5
-          && duel.clear(self.pos, foe.pos) && duel.mayAttack(self)) this.enter('aim');
+        if (duel.time > MM.openingGrace && this.t > this.wait * self.mind!.wait && lined && range < CANNON.range - 1.5
+          && duel.clear(self.pos, foe.pos) && self.mind!.ready(self, foe) && duel.mayAttack(self)) this.enter('aim');
         break;
       }
       case 'aim':
-        if (this.t < MM.telegraph - MM.locked) this.line = leadHeading(self, foe);
+        if (this.t < MM.telegraph - MM.locked) {
+          const h = leadHeading(self, foe);
+          const f = forward(h);
+          const at = self.mind!.expect(self.pos, { x: self.pos.x + f.x * range, z: self.pos.z + f.z * range });
+          this.line = headingOf(at.x - self.pos.x, at.z - self.pos.z);
+          this.from = { ...self.pos };
+        }
         self.intent = this.t < MM.telegraph - MM.locked ? 'aim' : 'aimlock';
         cmd.aim = this.line;
         if (self.stagger > 0.2) this.enter('keep');
@@ -424,13 +450,14 @@ export class MarksmanAI implements Controller {
         cmd.fire = this.ammoBefore - gun.ammo < MM.burst;
         if (!cmd.fire || this.t > 1.4) {
           this.bursts += 1;
+          self.mind!.learn(this.from, this.line, foe.pos);
           this.wait = MM.wait[0] + duel.rng() * (MM.wait[1] - MM.wait[0]);
           this.enter(this.bursts % MM.bursts === 0 ? 'reload' : 'keep');
         }
         break;
       case 'reload':
         self.intent = 'reload';
-        if (this.t >= MM.reload) {
+        if (this.t >= MM.reload * self.mind!.rest) {
           gun.ammo = CANNON.magazine;
           this.enter('keep');
         }
@@ -477,7 +504,7 @@ export class BruiserAI implements Controller {
         const goal = clampInside({ x: foe.pos.x + foe.vel.x * 0.25, z: foe.pos.z + foe.vel.z * 0.25 }, 1, duel.zone);
         driveTo(self, goal, cmd, range < 2.6 ? 0.2 : 1);
         if (duel.time < BR.openingGrace) break;
-        if (range < BR.reach + 0.7 && Math.abs(bearing) < 28 * DEG && self.stagger <= 0 && piston.cooldown <= 0 && duel.mayAttack(self)) this.enter('windup');
+        if (range < BR.reach + 0.7 && Math.abs(bearing) < 28 * DEG && self.stagger <= 0 && piston.cooldown <= 0 && self.mind!.ready(self, foe) && duel.mayAttack(self)) this.enter('windup');
         else if (range > 5 && range < 8 && Math.abs(bearing) < 0.15 && self.boostCooldown <= 0 && duel.clear(self.pos, foe.pos)) cmd.boost = true;
         break;
       }
@@ -502,7 +529,7 @@ export class BruiserAI implements Controller {
         break;
       case 'recover':
         self.intent = 'recover';
-        if (this.t >= this.rest) this.enter('approach');
+        if (this.t >= this.rest * self.mind!.rest) this.enter('approach');
         break;
     }
     return cmd;
@@ -514,6 +541,7 @@ class BossCharge {
   private state: 'aim' | 'charge' | 'stall' = 'aim';
   private t = 0;
   private started = 0;
+  private from = { x: 0, z: 0, heading: 0 };
 
   begin(): void {
     this.state = 'aim';
@@ -521,16 +549,17 @@ class BossCharge {
   }
 
   /** Returns true once it is over. */
-  step(duel: Duel, self: Robot, bearing: number, cmd: Command, dt: number): boolean {
+  step(duel: Duel, self: Robot, foe: Target, cmd: Command, dt: number): boolean {
     this.t += dt;
     if (this.state === 'aim') {
       const locked = this.t >= HV.chargeWarn - HV.chargeLock;
       self.intent = locked ? 'locked' : 'telegraph';
-      if (!locked) turnSlowly(self, bearing, cmd, 80);
+      if (!locked) turnSlowly(self, bearingTo(self, self.mind!.expect(self.pos, foe.pos)), cmd, 80);
       self.chargeLine = { heading: self.heading, length: self.rig.maxSpeed * self.rig.boost.mult * self.rig.boost.duration };
       if (this.t < HV.chargeWarn || self.boostCooldown > 0) return false;
       cmd.boost = true;
       this.started = duel.time;
+      this.from = { ...self.pos, heading: self.heading };
       self.chargeLine = null;
       self.intent = 'charge';
       this.state = 'charge';
@@ -538,6 +567,7 @@ class BossCharge {
     } else if (this.state === 'charge') {
       self.intent = 'charge';
       if ((this.t > dt * 1.5 && !self.boosting) || self.lastImpactAt >= this.started) {
+        self.mind!.learn(this.from, this.from.heading, foe.pos);
         this.state = 'stall';
         this.t = 0;
       }
@@ -626,7 +656,7 @@ export class HarvesterAI implements Controller {
         if (this.t >= HV.recover) this.enter('stalk');
         break;
       case 'charge':
-        if (this.charge.step(duel, self, bearing, cmd, dt)) this.enter('stalk');
+        if (this.charge.step(duel, self, foe, cmd, dt)) this.enter('stalk');
         break;
     }
     return cmd;
@@ -664,7 +694,7 @@ export class TorchAI implements Controller {
         }
         driveTo(self, clampInside({ x: foe.pos.x + foe.vel.x * 0.3, z: foe.pos.z + foe.vel.z * 0.3 }, 1, duel.zone), cmd, range < 2.8 ? 0.15 : 1);
         if (duel.time < TO.openingGrace) break;
-        if (range < TO.range && Math.abs(bearing) < 24 * DEG && self.stagger <= 0 && nozzle.reload <= 0 && duel.clear(self.pos, foe.pos) && duel.mayAttack(self)) this.enter('ignite');
+        if (range < TO.range && Math.abs(bearing) < 24 * DEG && self.stagger <= 0 && nozzle.reload <= 0 && duel.clear(self.pos, foe.pos) && self.mind!.ready(self, foe) && duel.mayAttack(self)) this.enter('ignite');
         else if (range > 6 && Math.abs(bearing) < 0.15 && self.boostCooldown <= 0 && duel.clear(self.pos, foe.pos)) cmd.boost = true;
         break;
       case 'break':
@@ -830,7 +860,7 @@ export class CycloneAI implements Controller {
         if (this.t >= this.rest) this.enter('stalk');
         break;
       case 'charge':
-        if (this.charge.step(duel, self, bearing, cmd, dt)) this.enter('stalk');
+        if (this.charge.step(duel, self, foe, cmd, dt)) this.enter('stalk');
         break;
     }
     return cmd;

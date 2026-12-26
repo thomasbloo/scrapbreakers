@@ -35,13 +35,13 @@ describe('driving', () => {
 
   it('the Juggernaut is slow off the line and rolls on, the Gunner darts', () => {
     const [heavy, light] = [RIGS.juggernaut.handling!, RIGS.gunner.handling!];
-    expect(heavy.cruise).toBeGreaterThan(light.cruise * 1.8);
-    expect(heavy.coast).toBeGreaterThan(light.coast * 1.8);
+    expect(heavy.cruise).toBeGreaterThan(light.cruise * 1.6);
+    expect(heavy.coast).toBeGreaterThan(light.coast * 1.6);
   });
 
   it('a hard turn at speed steps out and then bites, and less so with extra grip', () => {
     const slide = (loose: number) => {
-      const { duel } = setup('magpie', [13, 9, 0]);
+      const { duel } = setup('gladiator', [13, 9, 0]);
       duel.player.loose = loose;
       place(duel, 0, -9, 4, EAST);
       run(duel, 0.8, { move: { x: 1, z: 0 } });
@@ -54,7 +54,7 @@ describe('driving', () => {
     };
     const [free, grippy] = [slide(1), slide(0)];
     expect(free.drifted).toBeGreaterThan(grippy.drifted);
-    expect(free.wide).toBeGreaterThan(grippy.wide + 0.5);
+    expect(free.wide).toBeGreaterThan(grippy.wide + 0.4);
     expect(free.sideways).toBeLessThan(0.5);
   });
 

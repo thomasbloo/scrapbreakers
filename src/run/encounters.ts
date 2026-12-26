@@ -3,12 +3,13 @@ import { CARGO, ENEMY_LOADOUTS, PARTS, type Fitting, type Mount } from '../confi
 import { HAZARD_ARENAS, RUN, THREAT, type Tier } from '../config/run';
 import { BOSSES, RIGS, type EnemyId, type Goal } from '../config/tuning';
 import { rulesOf } from '../config/levels';
-import { rivalFight, type Rival } from './rival';
+import { TEMPER_IDS, hasTemper, type Temper } from '../config/tempers';
+import { lesson, rivalFight, type Rival } from './rival';
 import type { EnemySpec } from '../sim/duel';
 import { makeRng } from '../sim/math';
 
 export interface Encounter {
-  foes: { id: EnemyId; parts: Fitting[]; /** Mounts with your parts on them: this one beat you before. */ stolen?: Mount[] }[];
+  foes: { id: EnemyId; parts: Fitting[]; /** Mounts with your parts on them: this one beat you before. */ stolen?: Mount[]; temper?: Temper; /** What a rival knows of your dodging. */ habit?: number; /** You beat it before, with this. */ scar?: Rival['scar'] }[];
   /** Everyone fights everyone. */
   freeForAll: boolean;
   arena: ArenaId;
@@ -53,17 +54,24 @@ function meet(rng: Rng, ids: EnemyId[], tier: Tier, arena: ArenaId, freeForAll =
 const bossOf = (seed: number, fight: number): EnemyId => pick(stream(seed, fight, 3), BOSSES);
 
 /** The choices on the road to a given fight. The same seed always deals the same ones. */
-export function encountersFor(seed: number, fight: number, level = 0, rival: Rival | null = null): Encounter[] {
+export function encountersFor(seed: number, fight: number, level = 0, rivals: readonly Rival[] = []): Encounter[] {
   const plain = deal(seed, fight);
-  if (rival && rivalFight(rival) === fight) {
+  // Two may be waiting in the same place. The one with your parts comes first.
+  for (const r of [...rivals].reverse()) {
+    if (rivalFight(r) !== fight) continue;
     const at = plain.length - 1;
-    const { id, parts, stolen } = rival;
-    plain[at] = { ...plain[at]!, foes: [{ id, parts, stolen }], freeForAll: false };
+    const { id, parts, stolen, habit, scar } = r;
+    plain[at] = { ...plain[at]!, foes: [{ id, parts, stolen, ...(habit && { habit }), ...(scar && { scar, ...(hasTemper(id) && { temper: lesson(scar) }) }) }], freeForAll: false };
   }
   const rules = rulesOf(level);
   // Its own stream, so the road itself is the same at every level.
   const rng = stream(seed, fight, 4);
+  const moods = stream(seed, fight, 7);
   return plain.map((e) => {
+    // The first fight is for learning the dodge, against one that plays it straight.
+    const foes = e.foes.map((f) => (fight > 1 && hasTemper(f.id) && !f.temper ? { ...f, temper: pick(moods, TEMPER_IDS) } : f));
+    return { ...e, foes };
+  }).map((e) => {
     if (e.tier === 'boss') {
       const room = e.foes.length < RUN.maxFoes && fight === RUN.boss;
       return rules.escort && room ? { ...e, foes: [...e.foes, { id: 'drone' as const, parts: ENEMY_LOADOUTS.drone[0]! }] } : e;
@@ -143,7 +151,7 @@ export function specsFor(e: Encounter, fight: number): EnemySpec[] {
   const climb = 1 + Math.max(0, fight - RUN.hpFrom) * RUN.hpStep;
   const group = e.foes.length > 1;
   return e.foes.map((f) => ({
-    id: f.id, parts: f.parts, ...(f.stolen && { stolen: f.stolen }),
+    id: f.id, parts: f.parts, ...(f.stolen && { stolen: f.stolen }), ...(f.temper && { temper: f.temper }), ...(f.habit && { habit: f.habit }),
     hp: f.stolen ? Math.round(Math.max(RUN.rivalMinHp, RUN.hp[f.id] * RUN.rivalHp)) : Math.round(RUN.hp[f.id] * climb * (group && f.id !== 'drone' && !BOSSES.includes(f.id) ? RUN.groupHp : 1) * (e.goal === 'survive' ? RUN.surviveHp : 1)),
   }));
 }

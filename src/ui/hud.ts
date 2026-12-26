@@ -35,7 +35,8 @@ const INTENTS: Record<Intent, [text: string, cls: string]> = {
   windup: ['Winding up a shove', 'warn'], shove: ['Shoving', 'danger'],
   ignite: ['Lighting up, get clear!', 'warn'], burn: ['Breathing fire, get behind!', 'danger'],
   swingwarn: ['Swinging your arm, dodge!', 'warn'], pullwarn: ['Pull coming, get away!', 'warn'],
-  flee: ['Getting away', ''],
+  flee: ['Getting away', ''], wait: ['Waiting for your boost', ''], doubt: ['Hesitating, hit it!', 'open'], guard: ['Covering itself', ''],
+  gloat: ['Showing off, hit it!', 'open'], flank: ['Coming round your side', 'warn'], overrun: ['Overshot, chase it!', 'open'],
   spinwarn: ['Spinning up, back off!', 'warn'], whirl: ['Lead it into a wall!', 'danger'], mend: ['Repairing its partner', 'warn'],
   intake: ['Intake starting, get out!', 'warn'], suck: ['Pulling you in, boost!', 'danger'],
 };
@@ -151,8 +152,10 @@ export class Hud {
       row.classList.toggle('down', r.dead);
     });
     const intent = duel.phase === 'fight' && !r.dead ? (r.stun > 0 ? 'recover' : r.intent) : 'idle';
-    c.set(`intent${r.index}`, intent, (v) => {
-      const [text, cls] = INTENTS[v as Intent];
+    // It has seen you dodge that way before. The arrows on the floor show the side it bets on.
+    const guess = !!r.mind?.reads && (intent === 'telegraph' || intent === 'aim');
+    c.set(`intent${r.index}`, `${intent}|${guess}`, () => {
+      const [text, cls] = guess ? ['Guessing your dodge', 'warn'] : INTENTS[intent];
       row.querySelector('.intent')!.innerHTML = text ? `<span class="${cls}"><b>${text}</b></span>` : '';
     });
     this.wear(r, row);
@@ -178,6 +181,10 @@ export class Hud {
         if (e.robot === 0) this.loseControl(duel);
       } else if (e.type === 'partBack') this.regain(duel);
       else if (e.type === 'unarmed') this.say('No weapons left', 'Ram its sides. Your bent brackets cut like spikes.', 2.8);
+      else if (e.type === 'mood') {
+        const r = duel.robots[e.robot]!;
+        this.float(view, r.pos.x, r.pos.z, e.mood === 'reckless' ? 'Reckless!' : 'On its guard', 'info', 20);
+      }
       else if (e.type === 'denied' && e.reason === 'boost') this.refuse(this.boost);
       else if (e.type === 'denied') this.float(view, duel.player.pos.x, duel.player.pos.z, e.reason === 'arc' ? 'Turn the gun side to it' : 'Out of range', 'info', 17);
       else if (e.type === 'hit') this.hit(e.hit, view);

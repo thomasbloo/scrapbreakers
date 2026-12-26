@@ -1,6 +1,6 @@
 import { RUN } from '../config/run';
 import { encountersFor, type Encounter } from '../run/encounters';
-import type { RunState } from '../run/run';
+import { rivalsOf, type RunState } from '../run/run';
 
 const SHOWN = 6;
 const STEP = 47;
@@ -32,7 +32,7 @@ export function drawMap(s: RunState): string {
   const from = s.fight <= RUN.boss ? 1 : s.fight - 2;
   const columns = Array.from({ length: SHOWN }, (_, i) => {
     const fight = from + i;
-    const options = fight === s.fight ? s.options : encountersFor(s.seed, fight, s.level, s.rival);
+    const options = fight === s.fight ? s.options : encountersFor(s.seed, fight, s.level, rivalsOf(s));
     const taken = fight === s.fight ? s.picked : fight < s.fight ? s.trail?.[fight - 1] ?? null : null;
     return { fight, taken, options, x: 22 + i * STEP, y: options.map((_, k) => TOP + (options.length > 1 ? (k - 0.5) * GAP : 0) + 8) };
   });

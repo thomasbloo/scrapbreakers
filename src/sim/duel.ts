@@ -7,6 +7,8 @@ import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, SWITCH, TRACK, VENT, inRect, r
 import { MOD_RULES, type ModId } from '../config/mods';
 import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, isArmed, isOutside, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { makeController, steerClear, type Controller, type Target } from './ai';
+import { MIND, TEMPERS, type Temper } from '../config/tempers';
+import { Mind, MindAI } from './mind';
 import { idleAction, idleCommand, stepDrive, type ActionInput, type Command } from './drive';
 import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from './math';
 import { MOUNT_YAW, PhysicsWorld, mountOffset, type Contact } from './physics';
@@ -86,6 +88,8 @@ export type SimEvent =
   | { type: 'switch'; index: number; by: number }
   /** A lost part is back on. */
   | { type: 'partBack'; robot: number; part: PartId; at: Vec2 }
+  /** Hurt or disarmed, an opponent changes how it drives. */
+  | { type: 'mood'; robot: number; mood: 'reckless' | 'guarded' }
   | { type: 'ko'; robot: number }
   | { type: 'result'; result: DuelResult };
 
@@ -126,7 +130,7 @@ export interface DuelResult {
 export type Phase = 'countdown' | 'fight' | 'ko' | 'over';
 
 /** One opponent as an encounter describes it. Its parts are always breakable. */
-export interface EnemySpec { id: EnemyId; parts: Fitting[]; hp: number; stolen?: readonly Mount[] }
+export interface EnemySpec { id: EnemyId; parts: Fitting[]; hp: number; stolen?: readonly Mount[]; temper?: Temper; /** What it knows of your dodging from before. */ habit?: number }
 
 export interface DuelOptions {
   seed?: number;
@@ -138,6 +142,7 @@ export interface DuelOptions {
   /** Which gear the enemy brings. Defaults to its first loadout. */
   enemyParts?: Fitting[];
   enemyHp?: number;
+  temper?: Temper;
   playerHp?: number;
   /** Everything on the player's rig. Defaults to its stock gear. */
   playerFittings?: Fitting[];
@@ -224,7 +229,7 @@ export class Duel {
     const foeId = options.enemyRig ?? 'rammer';
     const specs: EnemySpec[] = options.enemies ?? [{
       id: foeId, hp: options.enemyHp ?? RIGS[foeId].hp,
-      parts: options.salvage ? options.enemyParts ?? ENEMY_LOADOUTS[foeId][0]! : [],
+      parts: options.salvage ? options.enemyParts ?? ENEMY_LOADOUTS[foeId][0]! : [], temper: options.temper,
     }];
     this.freeForAll = !!options.freeForAll && specs.length > 1;
     this.extraTime = -(options.hurry ?? 0) + CROWD.extraTime * (specs.length - 1) + (specs.some((e) => BOSSES.includes(e.id)) ? CROWD.bossTime : 0);
@@ -245,17 +250,21 @@ export class Duel {
     this.robots = [
       make(fitRig(playerRig, gear), 0, { x: -X, z: 0 }, gear, options.wear ? 'own' : 'none'),
       ...specs.map((e, i) => make({
-        ...RIGS[e.id], hp: e.hp, name: `${e.stolen ? 'Rival ' : ''}${RIGS[e.id].name}`, spikes: RIGS[e.id].spikes || e.parts.some((f) => f.part === 'spikes'),
+        ...RIGS[e.id], hp: e.hp, name: `${e.stolen ? 'Rival ' : e.temper ? `${TEMPERS[e.temper].name} ` : ''}${RIGS[e.id].name}`, spikes: RIGS[e.id].spikes || e.parts.some((f) => f.part === 'spikes'),
       }, i + 1, spots[i]!, e.parts, 'loot')),
     ];
     this.built = this.robots[0]!.rig;
     this.drivers = this.robots.map((r, i) => {
       if (i === 0) return null;
+      const spec = specs[i - 1]!;
+      // Its own dice, so a temper never changes what the rest of the fight rolls.
+      r.mind = new Mind(spec.temper ?? null, makeRng((options.seed ?? 1) * 31 + i * 977));
+      r.mind.habit = spec.habit ?? 0;
       if (i === 1 && options.enemy) return options.enemy;
-      r.stolen = specs[i - 1]!.stolen ?? [];
+      r.stolen = spec.stolen ?? [];
       const own = ENEMY_LOADOUTS[r.rig.id as EnemyId][0]!.map((f) => f.part);
       const slot = r.actions.findIndex((a) => a.part && r.stolen.includes(a.part.mount) && !own.includes(a.part.part));
-      return slot < 0 ? makeController(r) : new ThiefAI(makeController(r), slot);
+      return new MindAI(slot < 0 ? makeController(r) : new ThiefAI(makeController(r), slot));
     });
     // Rivals start on each other, so a free-for-all is not a gang.
     this.focus = this.robots.map((_, i) => ({ on: this.freeForAll && i > 0 ? (i % specs.length) + 1 : 0, age: 0 }));
@@ -295,7 +304,12 @@ export class Duel {
     }
     if (busy >= this.attackers) return false;
     self.attackGranted = this.time;
+    self.mind?.commit();
     return true;
+  }
+
+  announce(self: Robot, mood: 'reckless' | 'guarded'): void {
+    this.events.push({ type: 'mood', robot: self.index, mood });
   }
 
   /** Nothing solid between two points. */
@@ -1360,6 +1374,8 @@ export class Duel {
       if (source === 0) this.bestImpact = { damage: hit.damage, speed };
     }
     this.events.push({ type: 'hit', hit });
+    const by = source !== null && target.index === 0 ? this.robots[source]!.mind : null;
+    if (by && hit.damage >= MIND.gloatFor) by.pleased = this.time;
     if (extra.part) this.checkPart(target, extra.part, source);
     if (target.index === 0) for (const p of target.parts) this.checkPart(target, p, source);
     if (weapon === 'wall' && target.index > 0 && target.dead && this.mods.has('flywheel') && !target.fallen) {

@@ -1,6 +1,8 @@
 import { ENEMY_LOADOUTS, PARTS, isOutside, type Fitting, type Mount, type PartId } from '../config/parts';
 import { RUN } from '../config/run';
+import { MIND, type Temper } from '../config/tempers';
 import { BOSSES, type EnemyId } from '../config/tuning';
+import type { WeaponId } from '../sim/duel';
 
 /** Whoever ended your last run, with what it took off your wreck. */
 export interface Rival {
@@ -10,12 +12,16 @@ export interface Rival {
   stolen: Mount[];
   /** Runs of yours it has ended in a row. */
   wins: number;
+  /** You beat it once, mostly with this. It comes back one last time, without your parts. */
+  scar?: WeaponId;
+  /** Which way it thinks you dodge, from -1 to 1. */
+  habit?: number;
 }
 
 const active = (part: PartId): boolean => !!PARTS[part].action;
 
 /** Build the grudge from the wreck. Null if nothing of yours would fit on it. */
-export function makeRival(id: EnemyId, gear: readonly Fitting[], last: Rival | null): Rival | null {
+export function makeRival(id: EnemyId, gear: readonly Fitting[], last: Rival | null, habit = 0): Rival | null {
   if (id === 'welder' || id === 'courier') return null;
   const boss = BOSSES.includes(id);
   // A boss keeps all it needs. Anyone else trades its second part for one of yours.
@@ -31,11 +37,30 @@ export function makeRival(id: EnemyId, gear: readonly Fitting[], last: Rival | n
     if (!same) parts = [...parts, { part, mount }];
     stolen.push(mount);
   }
-  return stolen.length ? { id, parts, stolen, wins: last?.id === id ? last.wins + 1 : 1 } : null;
+  return stolen.length ? { id, parts, stolen, wins: last?.id === id ? last.wins + 1 : 1, habit: habit * MIND.remembers } : null;
 }
 
+/** Beaten, stripped of what it stole, and wiser. */
+export const makeRematch = (r: Rival, how: WeaponId, habit = 0): Rival =>
+  ({ id: r.id, parts: [...ENEMY_LOADOUTS[r.id][0]!], stolen: [], wins: 0, scar: how, habit: habit * MIND.remembers });
+
+const RANGED: WeaponId[] = ['cannon', 'mine', 'arc'];
+const PLACE: WeaponId[] = ['wall', 'press', 'fire', 'barrel', 'oil', 'track', 'zone', 'rebound'];
+
+/** The lesson it drew: rush a gunner, cover up against anything close, and stop rushing after a wall did it. */
+export const lesson = (how: WeaponId): Temper => (RANGED.includes(how) ? 'hasty' : PLACE.includes(how) ? 'patient' : 'wary');
+
+const LEARNED: Record<Temper, string> = {
+  hasty: 'It will not give you time to aim again.', wary: 'Now it backs off and covers itself.', patient: 'It has stopped rushing in.', showoff: '',
+};
+const HOW: Partial<Record<WeaponId, string>> = {
+  blade: 'your blade', spikes: 'your spikes', saw: 'your saw', cannon: 'your cannon', piston: 'your piston', mine: 'your mines', arc: 'your arc coil', flame: 'your flame jet', flail: 'your flail',
+  body: 'plain ramming', wall: 'the wall', press: 'a press', fire: 'a fire vent', barrel: 'a barrel', oil: 'burning oil', track: 'a floor saw',
+};
+export const rematchNote = (r: Rival): string => `It remembers ${HOW[r.scar!] ?? 'losing'}. ${LEARNED[lesson(r.scar!)]}${Math.abs(r.habit ?? 0) >= MIND.sure ? ' It knows your dodge, too.' : ''}`;
+
 /** Where on the road it waits: in the boss's place, or on the hard way at the first fork with elites. */
-export const rivalFight = (r: Rival): number => (BOSSES.includes(r.id) ? RUN.boss : RUN.rivalFight);
+export const rivalFight = (r: Rival): number => (BOSSES.includes(r.id) ? RUN.boss : r.scar ? RUN.rematchFight : RUN.rivalFight);
 
 export const stolenParts = (f: { parts: Fitting[]; stolen?: Mount[] }): PartId[] =>
   f.parts.filter((p) => f.stolen?.includes(p.mount)).map((p) => p.part);
