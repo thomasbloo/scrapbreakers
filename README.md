@@ -297,6 +297,15 @@ Saves live in one browser on one device. If the browser blocks saving, the menu 
 Builds made in the free garage are not saved.
 Hold out only comes up on a run, not in the single fight menu. There is no music. iPhones do not let a web page vibrate.
 
+## The live game
+
+Every push to `main` type-checks, tests, builds and publishes the game to https://thomasbloo.github.io/scrapbreakers/ through `.github/workflows/deploy.yml`. If a check fails, the last good version stays up.
+
+- **Once, before the first run:** repository Settings, Pages, Source: **GitHub Actions**.
+- **By hand:** Actions, Deploy to GitHub Pages, Run workflow.
+- `vite.config.ts` takes the base path from the repository name that Actions provides. Local builds use relative paths, and so does the phone file.
+- Saves belong to the address, so a run from the downloaded file does not carry over.
+
 ## Code map
 
 | Folder | Role |
