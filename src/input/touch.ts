@@ -15,7 +15,7 @@ export interface TouchLayout {
 }
 
 interface Stick { id: number; baseX: number; baseY: number; x: number; y: number }
-interface Press { id: number; startX: number; startY: number; x: number; y: number; at: number; dragged: boolean }
+interface Press { id: number; startX: number; startY: number; x: number; y: number; at: number; dragged: boolean; held: boolean }
 
 export interface ButtonSample {
   edge: boolean;
@@ -45,7 +45,7 @@ class ActionButton {
   private flick: { x: number; y: number } | null = null;
 
   start(id: number, x: number, y: number, now: number): void {
-    this.press = { id, startX: x, startY: y, x, y, at: now, dragged: false };
+    this.press = { id, startX: x, startY: y, x, y, at: now, dragged: false, held: false };
     this.edge = true;
   }
 
@@ -56,10 +56,11 @@ class ActionButton {
     if (Math.hypot(x - p.startX, y - p.startY) > TOUCH.gunDragPx) p.dragged = true;
   }
 
-  end(now: number, silent: boolean): void {
+  end(silent: boolean): void {
     const p = this.press!;
     this.press = null;
-    if (silent || this.kind !== 'gun' || (now - p.at) / 1000 >= TOUCH.gunHoldDelay) return;
+    // Judged by what the game has seen, not the clock: a hold that ended between two frames never fired.
+    if (silent || this.kind !== 'gun' || p.held) return;
     if (p.dragged) this.flick = { x: p.x - p.startX, y: p.y - p.startY };
     else this.tap = true;
   }
@@ -78,6 +79,7 @@ class ActionButton {
   sample(now: number): ButtonSample {
     const p = this.press;
     const long = !!p && (now - p.at) / 1000 >= TOUCH.gunHoldDelay;
+    if (long) p.held = true;
     const out: ButtonSample = {
       edge: this.edge, held: !!p, gunTap: this.tap, gunAim: this.offset ?? this.flick,
       gunHeld: long || !!p?.dragged, gunFire: long || !!this.flick,
@@ -116,7 +118,7 @@ export class TouchController {
   get boostDown(): boolean { return this.boostId !== null; }
   /** Returns true when the pointer was claimed by a control. */
   down(id: number, x: number, y: number, now: number): boolean {
-    this.release(id, now, true);
+    this.release(id, true);
     const { primary, second, boost, width } = this.layout;
     const reach = (c: Circle, slop: number) => (c.r > 0 ? Math.hypot(x - c.x, y - c.y) / (c.r * slop) : Infinity);
     const reaches = [
@@ -170,19 +172,19 @@ export class TouchController {
     } else this.buttons.find((b) => b.press?.id === id)?.drag(x, y);
   }
 
-  up(id: number, now: number): void {
-    this.release(id, now, false);
+  up(id: number): void {
+    this.release(id, false);
   }
 
   /** The browser took the pointer away: let go without triggering anything. */
   cancel(id: number): void {
-    this.release(id, 0, true);
+    this.release(id, true);
   }
 
-  private release(id: number, now: number, silent: boolean): void {
+  private release(id: number, silent: boolean): void {
     if (this.stick?.id === id) this.stick = null;
     if (this.boostId === id) this.boostId = null;
-    this.buttons.find((b) => b.press?.id === id)?.end(now, silent);
+    this.buttons.find((b) => b.press?.id === id)?.end(silent);
   }
 
   clear(): void {

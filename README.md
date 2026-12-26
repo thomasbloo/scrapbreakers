@@ -304,6 +304,7 @@ Every push to `main` type-checks, tests, builds and publishes the game to https:
 - **Once, before the first run:** repository Settings, Pages, Source: **GitHub Actions**.
 - **By hand:** Actions, Deploy to GitHub Pages, Run workflow.
 - `vite.config.ts` takes the base path from the repository name that Actions provides. Local builds use relative paths, and so does the phone file.
+- It installs from Chrome as an app that opens full screen and sideways (`public/manifest.webmanifest`). It still needs a connection to start.
 - Saves belong to the address, so a run from the downloaded file does not carry over.
 
 ## Code map

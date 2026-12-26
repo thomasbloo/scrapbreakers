@@ -86,7 +86,7 @@ export class InputBinder {
 
   private onUp = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse') this.releaseMouse(e.buttons);
-    else this.touch.up(e.pointerId, performance.now());
+    else this.touch.up(e.pointerId);
   };
 
   private onCancel = (e: PointerEvent): void => {
