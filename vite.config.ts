@@ -13,10 +13,18 @@ function buildId(): string {
   }
 }
 
+// GitHub Pages serves a project from /<repository>/ and an <owner>.github.io repository from the root.
+// Actions names the repository in GITHUB_REPOSITORY. Anywhere else, relative paths work from any folder.
+function basePath(): string {
+  const [owner, repo] = (process.env.GITHUB_REPOSITORY ?? '').split('/');
+  if (!owner || !repo) return './';
+  return repo.toLowerCase() === `${owner.toLowerCase()}.github.io` ? '/' : `/${repo}/`;
+}
+
 // `--mode phone` produces one self-contained HTML file that opens straight from
 // an Android download, with no server involved.
 export default defineConfig(({ mode }) => ({
-  base: './',
+  base: mode === 'phone' ? './' : basePath(),
   define: { __BUILD_ID__: JSON.stringify(buildId()) },
   plugins: mode === 'phone' ? [viteSingleFile()] : [],
   build: {
