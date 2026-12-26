@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { PARTS, type Fitting, type PartId, type Mount } from '../config/parts';
 import { BLADE, RIGS, type RigId } from '../config/tuning';
 import { MOUNT_YAW, gearScale, mountOffset } from '../sim/physics';
+import { TUNE, UNTUNED, type Tune } from '../config/upgrades';
 import { Kit, hullOutline } from './kit';
+import { EXTRAS } from './tuned';
 
 export const PAINT = {
   amber: 0xf59a0c, amberDark: 0xb86a06, ivory: 0xf6ecd2, rubber: 0x17181a, hub: 0x9aa3a8,
@@ -20,6 +22,8 @@ export interface PartModel {
   /** Sweeping arm, turret or ram: whatever this part moves. */
   mover: THREE.Object3D | null;
   barrel: THREE.Object3D | null;
+  /** How far a sweeping arm is drawn at full stretch. */
+  reach: number;
   material: THREE.MeshStandardMaterial;
   /** Bracket-like frame that marks a breakable part. */
   frame: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
@@ -597,7 +601,7 @@ const DECK: Record<RigId, number> = { gladiator: 1.02, juggernaut: 1.12, gunner:
 /** Height at which every arm sweeps, and how far a side arm's pivot sits from the centre. */
 export const ARM = { y: 1.12, sideOffset: 0.55 };
 
-function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolean): PartModel {
+function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolean, tune: Tune): PartModel {
   const { part, mount } = fitting;
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.15 });
   const group = new THREE.Group();
@@ -664,6 +668,26 @@ function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolea
     group.add(mover);
   }
 
+  const extras = EXTRAS[part];
+  if (extras && tune !== UNTUNED) {
+    const look = `${part}-${tune.level}-${tune.path}-${tune.tough}`;
+    const bolt = (key: 'fixed' | 'moving', parent: THREE.Object3D | null) => {
+      if (parent && extras[key](new Kit(), tune)) {
+        const m = add(`${key}-${look}`, () => {
+          const k = new Kit();
+          extras[key](k, tune);
+          return k.build();
+        }, parent);
+        if (key === 'moving' && mount === 'right' && part === 'swing') m.scale.x = -1;
+      }
+    };
+    // On whatever carries the housing, wherever that stands.
+    bolt('fixed', housing);
+    bolt('moving', barrel ?? mover);
+  }
+  const reach = tune.path === 'long' ? TUNE.longReach : BLADE.reach;
+  if (part === 'swing' && tune.path === 'long') mover!.children[0]!.scale.z = 0.88;
+
   const { half, depth } = PARTS[part].size;
   const flat = roof || part === 'swing';
   const box = shared(`frame-${part}-${roof}`, () => {
@@ -677,7 +701,7 @@ function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolea
   frame.visible = false;
   frame.renderOrder = 5;
   fixed.add(frame);
-  return { fitting, group, spinner, mover, barrel, material, frame };
+  return { fitting, group, spinner, mover, barrel, reach, material, frame };
 }
 
 function lights(id: RigId): THREE.BufferGeometry {
@@ -722,7 +746,7 @@ const BODIES: Record<RigId, () => THREE.BufferGeometry> = {
 };
 
 /** `stock` lists the parts that belong to this rig and so wear its colours. */
-export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] = [], stolen: readonly Mount[] = []): RobotModel {
+export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] = [], stolen: readonly Mount[] = [], tune: Tune = UNTUNED): RobotModel {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.62, metalness: 0.12 });
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -766,7 +790,7 @@ export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] 
   }
 
   const arm = fittings.some((f) => f.part === 'swing');
-  const parts = fittings.filter((f) => f.mount !== 'wheels').map((f) => buildPart(id, f, stock.includes(f.part) || stolen.includes(f.mount) ? OWN : TAKEN, arm));
+  const parts = fittings.filter((f) => f.mount !== 'wheels').map((f) => buildPart(id, f, stock.includes(f.part) || stolen.includes(f.mount) ? OWN : TAKEN, arm, stock.includes(f.part) && EXTRAS[f.part] ? tune : UNTUNED));
   // Arms stay level with the floor. Everything else leans with the hull.
   for (const p of parts) (['swing', 'flail', 'rotor'].includes(p.fitting.part) ? root : body).add(p.group);
   const back = RIGS[id].half.z + 0.12;

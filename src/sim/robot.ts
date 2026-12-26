@@ -29,6 +29,8 @@ export interface RobotPart extends Fitting {
   active: number;
   /** This sweep or shove has already landed. */
   landed: boolean;
+  /** Blades only: on the way back of a double swing. */
+  back: boolean;
   /** Robots this sweep has already cut. */
   struck: number[];
   /** Guns only: world heading of the barrel, and its magazine. */
@@ -97,6 +99,8 @@ export class Robot {
 
   /** Fight time of the most recent hard impact of any kind. */
   lastImpactAt = -Infinity;
+  /** When a battering ram last sent it flying. */
+  battered = -Infinity;
   outside = false;
   /** Destruction has been announced. */
   fallen = false;
@@ -142,7 +146,7 @@ export class Robot {
   ) {
     this.parts = fittings.filter(isOutside).map((f) => ({
       part: f.part, mount: f.mount, durability: toughness(f.part, wear), full: toughness(f.part, wear), intact: true,
-      cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, struck: [],
+      cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, back: false, struck: [],
       turret: hull.heading, ammo: CANNON.magazine, reload: 0, aiming: false, charge: 0, held: false, heat: 0,
     }));
     this.actions = actionsOf(rig, this.parts).map((a) => ({

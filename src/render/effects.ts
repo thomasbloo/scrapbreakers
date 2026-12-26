@@ -4,8 +4,8 @@ import type { Vec2 } from '../sim/math';
 const SPARKS = 140;
 const PUFFS = 320;
 const DEBRIS = 36;
-const SHOTS = 20;
-const MINES = 6;
+const SHOTS = 40;
+const MINES = 10;
 
 interface Particle { life: number; max: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number }
 const blank = (): Particle => ({ life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 1 });

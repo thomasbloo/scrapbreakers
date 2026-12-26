@@ -4,6 +4,7 @@ import { rulesOf } from '../config/levels';
 import { RUN } from '../config/run';
 import { RIGS, type EnemyId, type PlayerRigId, type RigDef } from '../config/tuning';
 import { encountersFor, stream, type Encounter } from './encounters';
+import { UNTUNED, improve, priceOf, stepsFor, type StepId, type Tune } from '../config/upgrades';
 import type { WeaponId } from '../sim/duel';
 import { makeRematch, makeRival, type Rival } from './rival';
 import { mend, place, store, type Loadout, type Plan } from './garage';
@@ -77,6 +78,8 @@ export interface RunState {
   readonly rival?: Rival | null;
   /** One you have beaten once already, back for more. */
   readonly rematch?: Rival | null;
+  /** What has been done to the rig's own weapon. */
+  readonly tune?: Tune;
 }
 
 export const rivalsOf = (s: Pick<RunState, 'rival' | 'rematch'>): Rival[] => [s.rival, s.rematch].filter((r) => !!r);
@@ -112,6 +115,7 @@ export class Run {
   /** Two of a team may attack at once. */
   get attackers(): number { return this.s.fight >= RUN.pairsFrom || rulesOf(this.level).pairs ? 2 : 1; }
   get rig(): PlayerRigId { return this.s.rig; }
+  get tune(): Tune { return this.s.tune ?? UNTUNED; }
   get phase(): Phase { return this.s.phase; }
   /** The fight at hand is against whoever ended the last run. */
   get facingRival(): boolean { return this.encounter.foes.some((f) => !!f.stolen); }
@@ -413,6 +417,18 @@ export class Run {
     const plan = this.planMod();
     const shop = this.s.shop!;
     return plan.ok && this.set({ loadout: plan.loadout, mods: [...this.s.mods, shop.mod!], shop: { ...shop, mod: null } }, 'remember');
+  }
+
+  planTune(step: StepId): Plan {
+    const l = this.s.loadout;
+    if (this.s.phase !== 'shop' || !stepsFor(this.rig, this.tune).some((x) => x.id === step)) return refuse('Already done.');
+    return this.short(priceOf(step)) ?? { ok: true, displaced: null, loadout: { ...l, scrap: l.scrap - priceOf(step) } };
+  }
+
+  /** Work on the rig's own weapon. It stays that way for the run. */
+  buyTune(step: StepId): boolean {
+    const plan = this.planTune(step);
+    return plan.ok && this.set({ loadout: plan.loadout, tune: improve(this.tune, step) }, 'remember');
   }
 
   planRepair(): Plan {

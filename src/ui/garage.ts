@@ -2,6 +2,7 @@ import {
   PARTS, PART_IDS, PART_RULES, SLOTS, STOCK, isOutside, powerLimit, powerUsed, resale, type Fitting, type Mount, type PartId,
 } from '../config/parts';
 import { RIGS, type PlayerRigId } from '../config/tuning';
+import { TUNINGS, UNTUNED, type Tune } from '../config/upgrades';
 import { fitSpare, move, place, sellFitted, sellSpare, takeOff, without, type Loadout, type Plan } from '../run/garage';
 import type { Run } from '../run/run';
 import { $ } from './hud';
@@ -12,7 +13,7 @@ type Slot = Mount | 'storage';
 type Item = { from: 'rig'; mount: Mount } | { from: 'spare'; index: number } | { from: 'shelf'; part: PartId };
 
 export interface GarageHooks {
-  show(fittings: Fitting[], highlight: Mount | null): void;
+  show(fittings: Fitting[], highlight: Mount | null, tune?: Tune): void;
   /** Back to where the run was, or to the menu from the test garage. */
   back(): void;
   go(): void;
@@ -27,6 +28,8 @@ export class GarageScreen {
   private rig: PlayerRigId = 'gladiator';
   private bench: Loadout = { hp: 1, fittings: [], spares: [], broken: [], scrap: 0 };
   private undoStack: Loadout[] = [];
+  /** Test garage only: try the weapon upgrades without earning them. */
+  private trial: Tune = UNTUNED;
   /** Changes made to a run since coming in. Undo here goes back no further. */
   private edits = 0;
   private slot: Slot = 'front';
@@ -47,7 +50,8 @@ export class GarageScreen {
     this.pick(run.loadout.spares.length ? 'storage' : 'front');
   }
 
-  openBench(rig: PlayerRigId, fittings: Fitting[]): void {
+  openBench(rig: PlayerRigId, fittings: Fitting[], tune: Tune): void {
+    this.trial = tune;
     this.run = null;
     this.rig = rig;
     this.bench = { hp: RIGS[rig].hp, fittings, spares: [], broken: [], scrap: 0 };
@@ -56,6 +60,7 @@ export class GarageScreen {
   }
 
   get fittings(): Fitting[] { return this.loadout.fittings; }
+  get tune(): Tune { return this.trial; }
   private get loadout(): Loadout { return this.run?.loadout ?? this.bench; }
 
   private pick(slot: Slot): void {
@@ -242,6 +247,21 @@ export class GarageScreen {
         const off = this.run ? takeOff(l, item.mount) : without(l, item.mount);
         act('off', this.run ? 'Store' : 'Take off', off);
         if (!off.ok) note = off.reason;
+        const { part: own, first, paths } = TUNINGS[this.rig];
+        if (!this.run && part === own) {
+          const looks: { tune: Tune; name: string; effect: string }[] = [{ tune: UNTUNED, name: 'As built', effect: PARTS[own].effect },
+            { tune: { level: 1, path: null, tough: false }, ...first }, ...paths.map((x) => ({ tune: { level: 2, path: x.id, tough: false } as Tune, name: x.name, effect: x.effect }))];
+          const at = looks.findIndex((x) => x.tune.level === this.trial.level && x.tune.path === this.trial.path);
+          const b = document.createElement('button');
+          b.innerHTML = `${looks[at]!.name}<small>Tap to change upgrade</small>`;
+          b.dataset.act = 'tune';
+          b.addEventListener('click', () => {
+            this.trial = looks[(at + 1) % looks.length]!.tune;
+            this.render();
+          });
+          bar.append(b);
+          note = looks[at]!.effect;
+        }
       }
       if (this.run && item.from !== 'shelf' && !(item.from === 'rig' && item.mount !== slot)) {
         act('sell', `Sell for ${resale(part)}`, item.from === 'spare' ? sellSpare(l, item.index) : sellFitted(l, item.mount));
@@ -252,6 +272,6 @@ export class GarageScreen {
     $('garage-note').classList.toggle('bad', bad);
     $('garage-stats').innerHTML = statRows(this.rig, l.fittings, after);
     $('garage-controls').innerHTML = controlsLine(this.rig, after);
-    this.hooks.show(after, light);
+    this.hooks.show(after, light, this.run ? undefined : this.trial);
   }
 }

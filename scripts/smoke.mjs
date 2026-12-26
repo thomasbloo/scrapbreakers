@@ -18,7 +18,7 @@ try {
 
 const out = process.argv[2] ?? 'test-results';
 const part = process.argv[3];
-if (part && !['duel', 'garage', 'run', 'crowd'].includes(part)) throw new Error(`Unknown part: ${part}`);
+if (part && !['duel', 'garage', 'run', 'road', 'crowd'].includes(part)) throw new Error(`Unknown part: ${part}`);
 if (!existsSync('dist/index.html')) throw new Error('Run npm run build first.');
 mkdirSync(out, { recursive: true });
 
@@ -233,24 +233,24 @@ async function duelChecks() {
   await page.tap('#setup-back');
 }
 
-async function runChecks() {
-  const win = async (broken = 0) => {
-    await until((s) => s.phase === 'fight');
-    await page.waitForTimeout(250);
-    await page.evaluate((b) => window.finishFight(0, b), broken);
-    await until((s) => s.mode !== 'fight');
-  };
-  const reload = async () => {
-    await page.reload();
-    await page.waitForSelector('#menu:not([hidden])', { timeout: 30000 });
-  };
-  const run = async () => (await state()).run;
-  const salvageLayout = '#salvage button, #stats, #salvage-next';
-  const salvagePieces = '#salvage .offer, #stats, #mounts button, #salvage footer > *, #salvage-note';
-  const stopFits = async () => await inside('#stop button, #stop-stats, #stop-hull, #stop-title') === 0
-    && await clashes('#stop .offer, #stop-title, #stop-sub, #stop-mounts button, #buy, #stop footer > *, #stop-note') === 0
-    && await page.evaluate(() => [...document.querySelectorAll('#stop .offer')].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1));
+const win = async (broken = 0) => {
+  await until((s) => s.phase === 'fight');
+  await page.waitForTimeout(250);
+  await page.evaluate((b) => window.finishFight(0, b), broken);
+  await until((s) => s.mode !== 'fight');
+};
+const reload = async () => {
+  await page.reload();
+  await page.waitForSelector('#menu:not([hidden])', { timeout: 30000 });
+};
+const run = async () => (await state()).run;
+const salvageLayout = '#salvage button, #stats, #salvage-next';
+const salvagePieces = '#salvage .offer, #stats, #mounts button, #salvage footer > *, #salvage-note';
+const stopFits = async () => await inside('#stop button, #stop-stats, #stop-hull, #stop-title') === 0
+  && await clashes('#stop .offer, #stop-title, #stop-sub, #stop-reroll, #stop-mounts button, #buy, #stop footer > *, #stop-note') === 0
+  && await page.evaluate(() => [...document.querySelectorAll('#stop .offer')].every((e) => e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1));
 
+async function runChecks() {
   await page.tap('[data-rig=gladiator]');
   await page.tap('#fight');
   let s = await state();
@@ -321,6 +321,20 @@ async function runChecks() {
   check('every shop view fits without overlap', bad === 0, bad);
   await page.locator('#stop .offer').first().tap();
   await shot('shop-part');
+  await page.tap('#stop [data-id=tune]');
+  await shot('shop-tune');
+  check('the weapon can be improved at a stop', await page.locator('#stop-mounts [data-step]').count() === 2 && await stopFits());
+  const funds = (await run()).scrap;
+  if (!await page.isDisabled('#buy')) {
+    await page.tap('#buy');
+    check('an upgrade takes the money and offers a choice of two', (await run()).tune.level === 1 && (await run()).scrap < funds && await page.tap('#stop [data-id=tune]') === undefined && await page.locator('#stop-mounts [data-step]').count() === 3 && await stopFits());
+    await shot('shop-tune-choice');
+    await page.tap('#stop-undo');
+    check('undo gives the upgrade back', (await run()).tune.level === 0 && (await run()).scrap === funds);
+  }
+  await page.tap('#stop-reroll');
+  check('new stock asks first', /Swap/.test(await page.textContent('#buy')) && await stopFits());
+  await page.locator('#stop .offer').first().tap();
   const purse = (await run()).scrap;
   const price = Number((await page.textContent('#buy')).match(/\d+/)[0]);
   if (price <= purse) {
@@ -332,8 +346,14 @@ async function runChecks() {
     check('reloading the shop keeps the purchase and the shelf', (await run()).scrap === purse - price && await page.locator('#stop .offer:disabled').count() === 1);
   } else check('a part you cannot afford is refused', await page.isDisabled('#buy'));
 
+}
+
+async function roadChecks() {
+  await page.tap('[data-rig=gladiator]');
+  await page.tap('#fight');
+  let s;
+  let bad = 0;
   // On to the boss, looking at each kind of stop on the way.
-  bad = 0;
   const seen = new Set();
   for (let i = 0; i < 40; i++) {
     s = await state();
@@ -514,7 +534,7 @@ try {
   await page.goto(`${url}?debug&seed=7`);
   await page.waitForSelector('#menu:not([hidden])', { timeout: 30000 });
   await page.waitForTimeout(500);
-  const sections = { duel: duelChecks, garage: garageChecks, run: runChecks, crowd: crowdChecks };
+  const sections = { duel: duelChecks, garage: garageChecks, run: runChecks, road: roadChecks, crowd: crowdChecks };
   for (const [name, checks] of Object.entries(sections)) {
     if (part && part !== name) continue;
     await checks();

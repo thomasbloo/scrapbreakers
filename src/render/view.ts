@@ -4,6 +4,7 @@ import { MOD_RULES } from '../config/mods';
 import { RUN } from '../config/run';
 import { ENEMY_LOADOUTS, STOCK, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { ARENA, BLADE, BOSSES, CANNON, FLAME, MAGNET, MINE, SHOVE, type PlayerRigId } from '../config/tuning';
+import { TUNE, UNTUNED, type Tune } from '../config/upgrades';
 import { CAMERA_PITCH } from '../input/commander';
 import { Duel, type SimEvent } from '../sim/duel';
 import { DEG, clamp, forward, headingOf, lerp, lerpAngle, wrapAngle, type Vec2 } from '../sim/math';
@@ -56,6 +57,8 @@ export class View {
   readonly effects = new Effects();
   private marks = new TyreMarks();
   reducedMotion = false;
+  /** What the rig on show has had done to its own weapon. */
+  tune: Tune = UNTUNED;
 
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 90);
@@ -190,7 +193,7 @@ export class View {
     this.dropShowcase();
     this.setLayout(null);
     this.effects.clear();
-    this.showcase = buildRobot(id, fittings, STOCK[id].map((f) => f.part));
+    this.showcase = buildRobot(id, fittings, STOCK[id].map((f) => f.part), [], this.tune);
     this.showcase.root.rotation.y = yaw;
     this.scene.add(this.showcase.root);
     this.showcaseShadow.visible = true;
@@ -222,7 +225,7 @@ export class View {
     this.actors = duel.robots.map((r) => {
       // The single duel has no breakable parts, but its enemy should look the same.
       const gear = r.index > 0 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.fittings;
-      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : [], r.stolen);
+      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : [], r.stolen, r.index === 0 ? duel.tune : UNTUNED);
       const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
       const marker = r.index > 0 ? enemyMarker(crowded) : playerMarker();
       this.scene.add(model.root, shadow, marker);
@@ -424,7 +427,7 @@ export class View {
     duel.robots.forEach((r, i) => this.poseActor(this.actors[i]!, r, shown[i]!, dt));
     this.poseOverlays(duel, shown, dt);
     this.effects.setShots(duel.projectiles.map((p) => ({
-      x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z), size: p.aimed ? 1 : 0.6,
+      x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z), size: p.through ? 1.7 : p.power < 0.6 ? 0.55 : p.aimed ? 1 : 0.6,
     })));
     this.effects.setMines(duel.mines.map((m) => ({ x: m.pos.x, z: m.pos.z, mine: m.owner === 0, armed: m.age >= MINE.arm, age: m.age })), this.clock);
     this.beaconPulse -= dt;
@@ -668,7 +671,7 @@ export class View {
     } else if (state.part === 'swing') {
       const arm = a.arms[index]!;
       const swinging = state.active >= 0;
-      const angle = swinging ? Duel.swingAngle(mount, state.active) : armRest(mount);
+      const angle = swinging ? Duel.swingAngle(mount, state.active, state.back) : armRest(mount);
       // Snap to the simulated angle during the sweep so what you see is what hits.
       const k = 1 - Math.exp(-(!swinging ? 9 : state.active < BLADE.windup ? 45 : 1000) * dt);
       arm.angle += (angle - arm.angle) * k;
@@ -696,7 +699,7 @@ export class View {
       const base = Duel.gunBase(p, gun);
       const from = { x: base.x + me.x - p.pos.x, z: base.z + me.z - p.pos.z };
       const wall = duel.physics.rayWall(from, forward(gun.turret), CANNON.range);
-      line.set(from.x, from.z, gun.turret, wall?.distance ?? CANNON.range);
+      line.set(from.x, from.z, gun.turret, Math.min(wall?.distance ?? CANNON.range, duel.tune.path === 'scatter' ? TUNE.pelletRange : CANNON.range));
     });
 
     const jets = p.parts.filter((x) => x.part === 'flamer');
@@ -715,7 +718,8 @@ export class View {
         fan.mesh.visible = true;
         fan.mesh.position.set(me.x, ARM.y, me.z);
         fan.mesh.rotation.y = me.heading + MOUNT_YAW[arm.mount];
-        fan.mesh.scale.x = arm.mount === 'right' ? -1 : 1;
+        const wide = duel.reachOf(p) / BLADE.reach;
+        fan.mesh.scale.set((arm.mount === 'right') !== arm.back ? -wide : wide, 1, wide);
         u.uHead.value = Duel.bladeAngle(arm.active);
         u.uAlpha.value = arm.active > BLADE.windup ? 0.75 : 0;
       } else {
@@ -902,8 +906,8 @@ function poseChain(p: PartModel, angle: number, reach: number): void {
 /** Turn an arm so its tip lies at `angle` as seen from the robot's centre, whatever its pivot. */
 function poseArm(p: PartModel, angle: number, reach: number): void {
   const side = p.fitting.mount === 'left' ? ARM.sideOffset : p.fitting.mount === 'right' ? -ARM.sideOffset : 0;
-  const x = Math.sin(angle) * BLADE.reach * reach - side;
-  const z = Math.cos(angle) * BLADE.reach * reach;
+  const x = Math.sin(angle) * p.reach * reach - side;
+  const z = Math.cos(angle) * p.reach * reach;
   p.mover!.rotation.y = Math.atan2(x, z);
   p.mover!.scale.z = Math.hypot(x, z) / BLADE.reach;
 }
