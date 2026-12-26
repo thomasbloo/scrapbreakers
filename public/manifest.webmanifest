@@ -1,0 +1,19 @@
+{
+  "id": "/scrapbreakers/",
+  "name": "Scrapbreakers",
+  "short_name": "Scrapbreakers",
+  "description": "Build a combat robot from the wrecks of its opponents.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#15191c",
+  "theme_color": "#15191c",
+  "categories": ["games"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

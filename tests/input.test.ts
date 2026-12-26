@@ -22,12 +22,12 @@ describe('multi-pointer ownership', () => {
     t.move(1, 206, 200);
     t.down(2, 720, 290, 10);
     expect(t.sample(20)).toMatchObject({ primary: { edge: true, held: true } });
-    t.up(2, 30);
+    t.up(2);
     let s = t.sample(40);
     expect(s.stick.x).toBeCloseTo(1);
     expect(s.primary.held).toBe(false);
     t.down(3, 720, 290, 50);
-    t.up(1, 60);
+    t.up(1);
     s = t.sample(70);
     expect(s.stick).toEqual({ x: 0, y: 0 });
     expect(s.primary.held).toBe(true);
@@ -43,14 +43,14 @@ describe('multi-pointer ownership', () => {
     const cmd = buildCommand(['handbrake', 'none'], t.sample(3), desk, [0, 0]);
     expect(cmd).toMatchObject({ boost: true, hold: true });
     expect(cmd.move.z).toBeLessThan(-0.9);
-    t.up(3, 4);
+    t.up(3);
     expect(buildCommand(['handbrake', 'none'], t.sample(5), desk, [0, 0])).toMatchObject({ boost: false, hold: true });
   });
 
   it('edges are delivered to exactly one step', () => {
     const t = pad();
     t.down(2, 720, 290, 0);
-    t.up(2, 5);
+    t.up(2);
     expect(t.sample(6).primary.edge).toBe(true);
     expect(t.sample(7).primary.edge).toBe(false);
   });
@@ -59,8 +59,20 @@ describe('multi-pointer ownership', () => {
     const t = pad();
     t.down(1, 150, 200, 0);
     expect(t.down(2, 100, 100, 1)).toBe(false);
-    t.up(2, 2);
+    t.up(2);
     expect(t.stick?.id).toBe(1);
+  });
+
+  it('a tap that outlasts the hold delay between two frames still fires, and a real hold adds no extra shot', () => {
+    const t = pad('gun');
+    t.down(2, 720, 290, 0);
+    t.sample(170);
+    t.up(2);
+    expect(t.sample(220).primary.gunTap).toBe(true);
+    t.down(2, 720, 290, 300);
+    expect(t.sample(500).primary.gunFire).toBe(true);
+    t.up(2);
+    expect(t.sample(520).primary.gunTap).toBe(false);
   });
 
   it('cancel and clear release everything without firing', () => {
@@ -75,7 +87,7 @@ describe('multi-pointer ownership', () => {
     expect(t.sample(3)).toMatchObject({ boostEdge: false, primary: { edge: false, held: false } });
     // Late events from forgotten pointers are harmless.
     t.move(1, 0, 0);
-    t.up(1, 4);
+    t.up(1);
     expect(t.sample(5).stick).toEqual({ x: 0, y: 0 });
   });
 });
@@ -92,9 +104,9 @@ describe('two action buttons', () => {
     const cmd = buildCommand(['gun', 'shove'], t.sample(300), desk, [0, 0]);
     expect(cmd).toMatchObject({ fire: true, attack: false, second: { attack: true, fire: false } });
     expect(cmd.aim).toBeCloseTo(Math.PI / 2);
-    t.up(3, 310);
+    t.up(3);
     expect(buildCommand(['gun', 'shove'], t.sample(320), desk, [0, 0])).toMatchObject({ fire: true, second: { attack: false } });
-    t.up(2, 330);
+    t.up(2);
     expect(t.sample(340).stick.x).toBeCloseTo(1);
   });
 
@@ -175,7 +187,7 @@ describe('gun gestures', () => {
     const t = pad('gun');
     t.down(2, 720, 290, 0);
     expect(buildCommand(['gun', 'none'], t.sample(50), desk, [0, 0])).toMatchObject({ attack: false, fire: false });
-    t.up(2, 90);
+    t.up(2);
     expect(buildCommand(['gun', 'none'], t.sample(100), desk, [0, 0])).toMatchObject({ attack: true, fire: false });
     expect(buildCommand(['gun', 'none'], t.sample(110), desk, [0, 0]).attack).toBe(false);
   });
@@ -187,7 +199,7 @@ describe('gun gestures', () => {
     expect(early.aim).toBeCloseTo(Math.PI / 2);
     expect(early.fire).toBe(false);
     expect(buildCommand(['gun', 'none'], t.sample(200), desk, [0, 0]).fire).toBe(true);
-    t.up(2, 300);
+    t.up(2);
     expect(buildCommand(['gun', 'none'], t.sample(301), desk, [0, 0])).toMatchObject({ aim: null, fire: false, attack: false });
   });
 });

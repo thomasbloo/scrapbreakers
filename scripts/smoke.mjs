@@ -112,6 +112,14 @@ async function duelChecks() {
     return r.left < 0 || r.top < 0 || r.right > innerWidth + 0.5 || r.bottom > innerHeight + 0.5;
   }).length);
   check('menu fits 640 x 360', overflow === 0, overflow);
+  const cdp = await page.context().newCDPSession(page);
+  const app = await cdp.send('Page.getAppManifest');
+  // The headless shell cannot judge whether it installs, so check what Chrome asks for: a manifest and icons of the stated size.
+  const icons = await page.evaluate(async (from) => Promise.all((from ? (await (await fetch(from)).json()).icons : []).map(async (i) => {
+    const pic = await createImageBitmap(await (await fetch(new URL(i.src, from))).blob()).catch(() => null);
+    return `${pic?.width}x${pic?.height}` === i.sizes;
+  })), app.data ? app.url : null);
+  check('has what Chrome needs to install it', app.errors.length === 0 && icons.length === 3 && icons.every(Boolean), JSON.stringify([app.errors, icons]));
   check('sound starts after the first taps', (await state()).sound === 'running', (await state()).sound);
   await page.tap('#open-settings');
   await shot('settings');

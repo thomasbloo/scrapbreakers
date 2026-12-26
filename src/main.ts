@@ -213,7 +213,9 @@ class App {
     $('fullscreen').addEventListener('click', goFull);
     $('force-landscape').addEventListener('click', goFull);
     const supported = !!document.documentElement.requestFullscreen;
-    $('fullscreen').hidden = $('force-landscape').hidden = !supported;
+    $('force-landscape').hidden = !supported;
+    // The installed app already opens full screen.
+    $('fullscreen').hidden = !supported || window.matchMedia('(display-mode: fullscreen)').matches;
   }
 
   private applySettings(): void {
