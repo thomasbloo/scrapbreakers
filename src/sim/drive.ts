@@ -20,6 +20,8 @@ export interface Command extends ActionInput {
   move: Vec2;
   /** Drive tail-first along `move`. Used by the AI to back off. */
   reverse?: boolean;
+  /** AI only: the place `move` is heading for, so that blocks in between can be driven round. */
+  goal?: Vec2;
   /** Edge: start a boost. */
   boost: boolean;
   /** The smaller action button, when the rig has a second one. */

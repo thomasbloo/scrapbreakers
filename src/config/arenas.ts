@@ -38,8 +38,9 @@ export const ARENAS: Record<ArenaId, ArenaDef> = {
     ...plain, id: 'containers', name: 'Container yard', hazard: 'Solid blocks for cover',
     blocks: [
       { x: 0, z: 0, hx: 0.75, hz: 1.8 },
-      { x: -3.2, z: 6, hx: 1.4, hz: 0.7 }, { x: 3.2, z: 6, hx: 1.4, hz: 0.7 },
-      { x: -3.2, z: -6, hx: 1.4, hz: 0.7 }, { x: 3.2, z: -6, hx: 1.4, hz: 0.7 },
+      // Wide enough apart for a boss with both its machines on.
+      { x: -6.3, z: 5.7, hx: 1.4, hz: 0.7 }, { x: 6.3, z: 5.7, hx: 1.4, hz: 0.7 },
+      { x: -6.3, z: -5.7, hx: 1.4, hz: 0.7 }, { x: 6.3, z: -5.7, hx: 1.4, hz: 0.7 },
     ],
   },
   depot: {
@@ -90,8 +91,8 @@ export const ARENA_IDS = Object.keys(ARENAS) as ArenaId[];
 export const PRESS = { period: 5, warn: 1.1, down: 0.45, damage: 24, stagger: 0.5 };
 /** `down` is how long the fire burns, in ticks of `interval`. */
 export const VENT = { period: 4.8, warn: 0.9, down: 1.3, damage: 4, interval: 0.25 };
-/** Hit hard enough, a barrel hisses for `fuse` seconds before it goes. */
-export const BARREL = { radius: 0.45, lightSpeed: 3, fuse: 0.55, blast: 3.1, damage: 20, push: 9, stagger: 0.35 };
+/** Hit hard enough, a barrel hisses for `fuse` seconds before it goes. At the rim only the `edge` share of its damage is left. */
+export const BARREL = { radius: 0.45, lightSpeed: 3, fuse: 1.3, blast: 3.1, damage: 20, edge: 0.2, push: 9, stagger: 0.35 };
 /** Oil: `accel`, `brake` and `slide` scale the usual grip. Lit, it waits `catch` seconds, burns, then seeps back. */
 export const OIL = { accel: 0.45, brake: 0.25, slide: 0.16, catch: 0.6, burn: 3.2, rest: 5, damage: 4, interval: 0.25 };
 /** `period` is there and back. */

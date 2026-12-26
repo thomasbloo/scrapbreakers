@@ -34,7 +34,7 @@ describe('wheels and engines', () => {
     const after = (f: Fitting[]) => drive(f, rolling(), 0.25, north).vz;
     expect(after([on('torque', 'engine')])).toBeGreaterThan(after([]) * 1.5);
     expect(after([on('turbo', 'engine')])).toBeLessThan(after([]));
-    expect(fitRig('gladiator', [on('turbo', 'engine')]).boost.cooldown).toBeCloseTo(1.6, 1);
+    expect(fitRig('gladiator', [on('turbo', 'engine')]).boost.cooldown).toBeCloseTo(RIGS.gladiator.boost.cooldown * 0.67, 2);
   });
 
   it('tracks barely move when shoved', () => {

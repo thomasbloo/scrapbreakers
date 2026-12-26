@@ -241,6 +241,10 @@ export function actionsOf(rig: RigDef, fittings: Fitting[]): { kind: PrimaryKind
 export const isArmed = (fittings: Fitting[]): boolean =>
   fittings.some((f) => f.part !== 'magnet' && (!!PARTS[f.part].action || ['spikes', 'saw', 'mines'].includes(f.part)));
 
+/** Something with a button that hurts. A magnet counts while there are mines to drag in. A saw or mines alone do not. */
+export const hasMainWeapon = (fittings: Fitting[]): boolean =>
+  fittings.some((f) => (f.part === 'magnet' ? fittings.some((o) => o.part === 'mines') : !!PARTS[f.part].action || f.part === 'spikes'));
+
 export const resale = (part: PartId): number => Math.floor(PARTS[part].price * PART_RULES.resale);
 
 export type { EnemyId };

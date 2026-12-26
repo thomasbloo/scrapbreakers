@@ -181,7 +181,7 @@ export class Hud {
         this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} ${e.robot ? 'destroyed' : 'lost'}`, e.robot ? 'part' : 'hurt', 22);
         if (e.robot === 0) this.loseControl(duel);
       } else if (e.type === 'partBack') this.regain(duel);
-      else if (e.type === 'unarmed') this.say('No weapons left', 'Ram its sides. Your bent brackets cut like spikes.', 2.8);
+      else if (e.type === 'unarmed') this.say('Main weapon gone', 'Ram its sides. It hardly hurts you, and your bent brackets cut like spikes.', 3);
       else if (e.type === 'mood') {
         const r = duel.robots[e.robot]!;
         this.float(view, r.pos.x, r.pos.z, e.mood === 'reckless' ? 'Reckless!' : 'On its guard', 'info', 20);

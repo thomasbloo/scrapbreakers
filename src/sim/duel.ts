@@ -1,11 +1,11 @@
 import {
   GOALS, THIEF, type Goal,
-  ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, CANNON, DRIVE, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
+  ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, YOUR_RAM, CANNON, DRIVE, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
   type PlayerRigId, type RigDef,
 } from '../config/tuning';
 import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, SWITCH, TRACK, VENT, inRect, rectGap, sawAt, zoneState, type ZonePhase, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
 import { MOD_RULES, type ModId } from '../config/mods';
-import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, isArmed, isOutside, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
+import { ENEMY_LOADOUTS, PARTS, PART_RULES, SAW, STOCK, fitRig, hasMainWeapon, isOutside, strip, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
 import { makeController, steerClear, type Controller, type Target } from './ai';
 import { MIND, TEMPERS, type Temper } from '../config/tempers';
 import { Mind, MindAI } from './mind';
@@ -243,8 +243,10 @@ export class Duel {
     };
     const gear = options.playerFittings ?? STOCK[playerRig];
     const X = ARENA.spawnX;
+    // Partners start behind the containers, not in them.
+    const wing = this.arena.blocks.length ? X + 2.9 : X - 0.5;
     const spread: Vec2[][] = [
-      [{ x: X, z: 0 }], [{ x: X - 0.5, z: -4.2 }, { x: X - 0.5, z: 4.2 }], [{ x: X - 0.5, z: -4.8 }, { x: X + 1.8, z: 0 }, { x: X - 0.5, z: 4.8 }],
+      [{ x: X, z: 0 }], [{ x: wing, z: -4.2 }, { x: wing, z: 4.2 }], [{ x: wing, z: -4.8 }, { x: X + 1.8, z: 0 }, { x: wing, z: 4.8 }],
     ];
     const spots = spread[specs.length - 1]!;
     this.robots = [
@@ -363,7 +365,7 @@ export class Duel {
       if (r.index === 0) return { ...playerCommand };
       if (r.stun > 0) return idleCommand();
       const cmd = this.drivers[r.index]!.think(this, r, this.targetOf(r, dt), dt);
-      steerClear(this, r, cmd);
+      steerClear(this, r, cmd, dt);
       return cmd;
     });
 
@@ -636,7 +638,11 @@ export class Duel {
       const flank = !!spiked && isFlank(target.heading, { x: -dir.x, z: -dir.z });
       const scale = source.rig.spikeScale[flank ? 'flank' : 'front'];
       const bonus = spiked ? Math.round(spikeDamage(closing) * scale) : 0;
-      const damage = bodyCheckDamage(closing, target.rig.mass, source.rig.mass * (source.rig.drive?.ram ?? 1)) + bonus;
+      // Driving into them on purpose is an attack, so it must not cost you as much as it costs them.
+      const own = before[target.index]!;
+      const led = target.index === 0 && -(own.x * dir.x + own.z * dir.z) >= YOUR_RAM.minSpeed && -(forward(target.heading).x * dir.x + forward(target.heading).z * dir.z) > 0.7;
+      const share = !led ? 1 : YOUR_RAM[target.rig.spikes ? 'spiked' : 'plain'][isFlank(source.heading, dir) ? 'flank' : 'front'];
+      const damage = Math.round(bodyCheckDamage(closing, target.rig.mass, source.rig.mass * (source.rig.drive?.ram ?? 1)) * share) + bonus;
       const part = target.partAt(mount);
       this.damage(target, source.index, spiked ? 'spikes' : 'body', damage, c.point, dir, closing, { flank: flank && scale > 1, part });
       if (spiked) {
@@ -718,6 +724,8 @@ export class Duel {
     if (speed <= rule.minSpeed) return;
     r.lastImpactAt = this.time;
     r.boostLeft = 0;
+    // A drum is no wall: it stops a charge, but the bang is punishment enough, and there has to be time to leave.
+    if (this.barrels.some((b) => !b.gone && Math.hypot(b.x - c.point.x, b.z - c.point.z) < BARREL.radius + 0.2)) return;
     r.stagger = Math.max(r.stagger, WALL.stagger);
     if (live) this.damage(r, null, 'wall', wallDamage(speed, rule), c.point, away, speed);
   }
@@ -1162,7 +1170,7 @@ export class Duel {
         if (r.dead || gap > BARREL.blast) continue;
         const l = Math.hypot(r.pos.x - b.x, r.pos.z - b.z) || 1;
         const dir = { x: (r.pos.x - b.x) / l, z: (r.pos.z - b.z) / l };
-        const near = 1 - 0.5 * (gap / BARREL.blast);
+        const near = 1 - (1 - BARREL.edge) * (gap / BARREL.blast);
         this.damage(r, b.by === r.index ? null : b.by, 'barrel', Math.round(BARREL.damage * near), at, dir, 0);
         this.pushRobot(r, dir, BARREL.push * near * clamp(10 / r.rig.mass, 0.5, 1.3));
         r.boostLeft = 0;
@@ -1433,10 +1441,10 @@ export class Duel {
     this.improvise();
   }
 
-  /** With no weapon left, bent brackets have to do: they bite like spikes when you ram. */
+  /** With no weapon left to aim or swing, bent brackets have to do: they bite like spikes when you ram. */
   private improvise(): void {
     const me = this.player;
-    if (me.rig.spikes || isArmed(me.parts.filter((p) => p.intact))) return;
+    if (me.rig.spikes || hasMainWeapon(me.parts.filter((p) => p.intact))) return;
     me.rig = { ...me.rig, spikes: true, spikeScale: BRACKETS };
     this.events.push({ type: 'unarmed' });
   }

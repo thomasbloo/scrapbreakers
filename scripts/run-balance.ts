@@ -130,7 +130,7 @@ function makeDriver(skill: Skill, rng: () => number) {
         cmd.fire = false;
       }
     }
-    if (skill.dodge) steerClear(d, p, cmd);
+    if (skill.dodge) steerClear(d, p, cmd, SIM.dt);
     return cmd;
   };
 }

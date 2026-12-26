@@ -1,4 +1,5 @@
 import { TRACK, inRect, sawAt } from '../config/arenas';
+import { PARTS } from '../config/parts';
 import { MIND } from '../config/tempers';
 import {
   BOSS_CHASE, BRUISER_AI as BR, COURIER_AI as CO, CANNON, CYCLONE_AI as CY, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW, TORCH_AI as TO, WELDER_AI as WE,
@@ -7,6 +8,8 @@ import { idleCommand, type Command } from './drive';
 import type { Duel } from './duel';
 import { DEG, clamp, forward, headingOf, wrapAngle, type Vec2 } from './math';
 import { COMMITTED, type Robot } from './robot';
+import { gearScale } from './physics';
+import { wayTo } from './route';
 import { clampInside, insideMargin } from './rules';
 
 /** Whatever a driver is after: a robot, or a decoy pretending to be one. */
@@ -32,12 +35,25 @@ export function makeController(self: Robot): Controller {
   }
 }
 
+/** Pressed against something for `after` seconds without getting anywhere, a driver backs out for `back` seconds. */
+const WEDGED = { after: 0.45, back: 0.45 };
+
+/** Half its width, side equipment included. A boss is a good deal wider than its hull. */
+export function girth(self: Robot): number {
+  const out = self.parts.filter((p) => p.intact && (p.mount === 'left' || p.mount === 'right'));
+  return self.rig.half.x + Math.max(0, ...out.map((p) => PARTS[p.part].size.depth * gearScale(self.rig)));
+}
+
 /**
  * Keeps ordinary driving off blocks, barrels, team mates and floor that is about
  * to hurt. A committed attack ignores all of it, which is how it gets baited.
  */
-export function steerClear(duel: Duel, self: Robot, cmd: Command): void {
-  if (COMMITTED.has(self.intent) || self.boosting) return;
+export function steerClear(duel: Duel, self: Robot, cmd: Command, dt: number): void {
+  if (COMMITTED.has(self.intent) || self.boosting) {
+    self.wedged = 0;
+    self.backOut = null;
+    return;
+  }
   const { pos } = self;
   const leave = (out: Vec2) => {
     const f = forward(self.heading);
@@ -63,8 +79,32 @@ export function steerClear(duel: Duel, self: Robot, cmd: Command): void {
       return;
     }
   }
-  const mag = Math.hypot(cmd.move.x, cmd.move.z);
+  // Caught on a corner: pull straight off it for a moment, then try again.
+  if (self.backOut) {
+    self.backOut.left -= dt;
+    leave(self.backOut.dir);
+    if (self.backOut.left <= 0) self.backOut = null;
+    return;
+  }
+  let mag = Math.hypot(cmd.move.x, cmd.move.z);
+  const pressed = self.wall && mag > 0.2 && self.stagger <= 0 && Math.hypot(self.vel.x, self.vel.z) < 0.6;
+  self.wedged = pressed ? self.wedged + dt : Math.max(0, self.wedged - dt);
+  if (self.wall && self.wedged > WEDGED.after) {
+    self.wedged = 0;
+    self.backOut = { dir: self.wall, left: WEDGED.back };
+  }
   if (mag < 0.05) return;
+  let routed = false;
+  if (cmd.goal && duel.arena.blocks.length) {
+    const next = wayTo(duel.arena, pos, cmd.goal, girth(self), self.via);
+    self.via = next === cmd.goal ? null : next;
+    if (next !== cmd.goal) {
+      // No creeping up on something that is still behind a container.
+      mag = Math.max(mag, 0.8);
+      driveTo(self, next, cmd, mag, true);
+      routed = true;
+    }
+  }
   const dir = { x: cmd.move.x / mag, z: cmd.move.z / mag };
   for (const z of hot) {
     if (inRect(z, pos.x + dir.x * 1.8, pos.z + dir.z * 1.8, 0.7)) {
@@ -88,7 +128,7 @@ export function steerClear(duel: Duel, self: Robot, cmd: Command): void {
     z -= dir.x * s * push;
   };
   const wide = self.rig.half.x + 0.5;
-  for (const b of duel.arena.blocks) dodge(b, Math.max(b.hx, b.hz) + wide);
+  if (!routed && !cmd.goal) for (const b of duel.arena.blocks) dodge(b, Math.max(b.hx, b.hz) + wide);
   for (const b of duel.barrels) if (!b.gone) dodge(b, 0.45 + wide);
   for (const t of duel.arena.tracks) dodge(sawAt(t, duel.time + 0.35), TRACK.radius + wide + 0.2);
   for (const r of duel.robots) if (r !== self && r.team === self.team && !r.out && !r.dead) dodge(r.pos, 2.3);
@@ -101,6 +141,7 @@ export function driveTo(self: Robot, to: Vec2, cmd: Command, power: number, mayR
   const dz = to.z - self.pos.z;
   const d = Math.hypot(dx, dz) || 1;
   cmd.move = { x: (dx / d) * power, z: (dz / d) * power };
+  cmd.goal = to;
   if (mayReverse) cmd.reverse = Math.abs(wrapAngle(headingOf(dx, dz) - self.heading)) > 100 * DEG;
 }
 

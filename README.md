@@ -33,7 +33,7 @@ It also has the two additions the owner asked for: arena hazards, and fights aga
 A run saves itself at every step and carries on after closing the page.
 
 M1 and M2 were approved after phone playtests. M3 was merged on the owner's word. The owner played M4 on a phone and found it too easy.
-M5 and M6 were merged on the owner's word. M7 has not been played on a phone yet.
+M5 and M6 were merged on the owner's word. The owner played M7 on a phone from the live site. See "After the M7 playtest".
 
 ### How a run works
 
@@ -98,7 +98,7 @@ Fight 1, bosses, Couriers and Welders have none. The numbers are in `src/config/
 | --- | --- | --- |
 | Scrapyard | Open floor | |
 | Container yard | Solid blocks stop shots and charges | Bait a charge into one |
-| Fuel depot | A hit barrel hisses, then explodes | Shoot one beside them |
+| Fuel depot | A hit barrel hisses for 1.3 seconds, then explodes. The red circle fills as it burns | Shoot one beside them |
 | Foundry | Presses slam down. A belt drags toward them | Shove or lure them under |
 | Furnace hall | Floor vents burn on a rhythm | Cross just after they go out |
 | Refinery | Oil gives no grip. Fire or a blast lights it, and it burns 3 seconds | Light it under them |
@@ -120,7 +120,7 @@ Every hazard warns before it hurts, and hurts everyone alike.
 
 - Sockets: front, left, right, roof, rear, wheels, engine. One part each. Up to three spares in storage.
 - Fitting over a part sends the old one to storage. If storage is full, the swap is refused. Nothing vanishes silently.
-- A broken part leaves its socket and waits to be mended. With no weapon left, your ram bites like spikes.
+- A broken part leaves its socket and waits to be mended. With no weapon left that has a button, your ram bites like spikes and costs you little.
 - Each part uses power, and a rig has 8, or 11 with a generator. A build over budget is refused and names a part to take off.
 - Two weapon buttons at most, plus boost. The Juggernaut's brake counts as one.
 - Weight slows cruise and turning, within limits. The screen shows before and after.
@@ -260,6 +260,18 @@ Share of runs in which the practised scripted drivers beat the boss at level 1, 
 | Magpie | 15% | 21 to 25% |
 
 The opponents' new behaviour left these about where they were, as intended. The Magpie went from 110 to 120 health because sliding into walls cost it.
+
+### After the M7 playtest
+
+| The owner said | What was wrong | Now |
+| --- | --- | --- |
+| Ramming hurts me, so I cannot win once my main weapon is gone | A perfect hit on a side cost 25 health | 5 at most with spikes or without a main weapon, about 11 otherwise. Nose to nose still hurts |
+| The boss gets stuck between the containers | The gap was narrower than the Harvester. It was wedged 32% of the time | Containers further apart, and every opponent finds its way round them and backs off a corner. 0% |
+| The Magpie responds better than the others | Its boost came back in 1.6 s against 2.4, and it sped up and turned faster | Gladiator turns round as fast as the Magpie, Juggernaut is 0.2 s quicker than it was, boosts take 1.9 to 2.1 s |
+| I cannot get away from barrels | The fuse was 0.55 s. No car could make it | 1.3 s, a weaker rim, and bumping the drum is no longer a wall crash |
+
+These made runs about twice as easy, so opponents in a run got 5 to 10% more health and the bosses 22%.
+Practised scripted drivers now beat the boss in 25 to 50% of runs with any rig (20 runs each, give or take 11 points).
 
 ### Checks
 
