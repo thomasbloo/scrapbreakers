@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BARREL, OIL, SWITCH, TRACK, sawAt, type ArenaDef, type Rect, type ZoneDef } from '../config/arenas';
+import { BARREL, LOAD, OIL, SWITCH, TRACK, sawAt, type ArenaDef, type Rect, type ZoneDef } from '../config/arenas';
 import { ARENA } from '../config/tuning';
 import type { Duel } from '../sim/duel';
 import { wallRing } from './arena';
@@ -61,6 +61,35 @@ function slickPatch(r: Rect) {
     col = mix(col, mix(vec3(.92,.22,.03), vec3(1.,.82,.3), smoothstep(-.35, .8, lick + e * .5)), uLive);
     gl_FragColor = vec4(col, body * mix(.9, .3, uFlow));`,
   { uWarn: { value: 0 }, uLive: { value: 0 }, uFlow: { value: 0 } });
+}
+
+/** Pale sheet ice: cracks, a bright rim of snow, and a slow glint so it reads as wet and hard. */
+function icePatch(r: Rect) {
+  return patch(r, 0.033, `
+    vec2 q = abs(vP) / uHalf;
+    float e = 1. - pow(pow(q.x, 5.) + pow(q.y, 5.), .2);
+    e += .02 * sin(vP.x * 4. + vP.y * 5.) + .015 * sin(vP.y * 9. - vP.x * 3.);
+    float body = smoothstep(0., .03, e);
+    vec2 g = vP * .8 + vec2(sin(vP.y * 1.3), sin(vP.x * 1.1)) * .5;
+    float crack = min(abs(fract(g.x + g.y * .4) - .5), abs(fract(g.y - g.x * .6) - .5));
+    float glint = smoothstep(.93, 1., sin(vP.x * .9 - vP.y * 1.4 + uTime * .5));
+    vec3 col = mix(vec3(.38,.62,.74), vec3(.60,.82,.90), .5 + .5 * sin(vP.x * 1.1 + vP.y * .7));
+    col = mix(col, vec3(.90,.97,1.), smoothstep(.028, .0, crack) * .75);
+    col += glint * .22;
+    col = mix(col, vec3(.95,.98,1.), body * (1. - smoothstep(.02, .10, e)) * .85);
+    gl_FragColor = vec4(col, body * .84);`, {});
+}
+
+/** A container on four chains, hung low enough to hit. Its floor plate is the real reach. */
+function hangingLoad(color: number): THREE.BufferGeometry {
+  const k = new Kit();
+  container({ x: 0, z: 0, hx: 0.85, hz: 1.0 }, color, k);
+  k.box([0.5, 0.16, 0.5], 0x3c4348, { at: [0, 3.3, 0] });
+  for (const x of [-0.7, 0.7]) {
+    for (const z of [-0.85, 0.85]) k.box([0.05, 1.9, 0.05], 0x1d2225, { at: [x * 0.55, 2.4, z * 0.55], rot: [-z * 0.42, 0, x * 0.42] });
+  }
+  for (const x of [-0.12, 0.12]) k.box([0.05, 6, 0.05], 0x1d2225, { at: [x, 6.3, 0] });
+  return k.build();
 }
 
 function floorSaw(): THREE.BufferGeometry {
@@ -221,7 +250,31 @@ export function buildLayout(def: ArenaDef, nearWall: THREE.Material): Layout {
     return { s, p, spit: 0 };
   });
 
-  const saws = def.tracks.map((t) => {
+  const sheets = def.ice.map((r) => {
+    const p = icePatch(r);
+    group.add(p.mesh);
+    own.push(p.mesh.geometry, p.mesh.material);
+    return p;
+  });
+
+  const loads = def.tracks.filter((t) => t.load).map((t, i) => {
+    // The lane it swings along, and a target of its true size that travels with it.
+    const lane = patch({ x: t.x, z: (t.z0 + t.z1) / 2, hx: LOAD.radius, hz: (t.z1 - t.z0) / 2 + LOAD.radius }, 0.036, `
+      vec2 e = uHalf - abs(vP); float edge = min(e.x, e.y);
+      float hatch = step(.5, fract((vP.x + vP.y) * .9));
+      gl_FragColor = vec4(mix(vec3(.12), vec3(.95,.70,.14), hatch), step(edge, .13) * .85);`, {});
+    const shade = patch({ x: 0, z: 0, hx: LOAD.radius, hz: LOAD.radius }, 0.038, `
+      float d = length(vP) / uHalf.x;
+      float rim = smoothstep(.84, .9, d) * step(d, 1.);
+      gl_FragColor = vec4(mix(vec3(.02,.03,.04), vec3(1.,.22,.08), rim), step(d, 1.) * mix(.5, .9, rim));`, {});
+    for (const p of [lane, shade]) {
+      group.add(p.mesh);
+      own.push(p.mesh.geometry, p.mesh.material);
+    }
+    return { t, shade: shade.mesh, box: add(hangingLoad(i % 2 ? 0x7c5a42 : 0x3f6d86), solid()) };
+  });
+
+  const saws = def.tracks.filter((t) => !t.load).map((t) => {
     const slot = patch({ x: t.x, z: (t.z0 + t.z1) / 2, hx: 0.42, hz: (t.z1 - t.z0) / 2 + 0.7 }, 0.031, `
       float x = abs(vP.x) / uHalf.x;
       float hatch = step(.5, fract((vP.x + vP.y) * 1.1));
@@ -300,6 +353,14 @@ export function buildLayout(def: ArenaDef, nearWall: THREE.Material): Layout {
             color: Math.random() < 0.4 ? 0xffe08a : 0xff6a1f, size: state.burn > 0 ? 1 : 0.4, life: 0.42, vy: 4.2, alpha: 0.85, grow: 0.5,
           });
         }
+      }
+      for (const p of sheets) p.uniforms.uTime.value = clock;
+      for (const v of loads) {
+        const at = sawAt(v.t, duel.time);
+        v.shade.position.set(at.x, 0.038, at.z);
+        v.box.position.set(at.x, 0.32, at.z);
+        // It hangs back a little from where the crane is taking it.
+        v.box.rotation.x = -at.vz * 0.025;
       }
       for (const v of saws) {
         const at = sawAt(v.t, duel.time);

@@ -3,7 +3,8 @@ import { BARREL } from '../config/arenas';
 import { MOD_RULES } from '../config/mods';
 import { RUN } from '../config/run';
 import { ENEMY_LOADOUTS, STOCK, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
-import { ARENA, BLADE, BOSSES, CANNON, FLAME, MAGNET, MINE, SHOVE, type PlayerRigId } from '../config/tuning';
+import { ARENA, BLADE, CANNON, FLAME, MAGNET, MINE, SHOVE, isBoss, type PlayerRigId } from '../config/tuning';
+import { TUNE, UNTUNED, type Tune } from '../config/upgrades';
 import { CAMERA_PITCH } from '../input/commander';
 import { Duel, type SimEvent } from '../sim/duel';
 import { DEG, clamp, forward, headingOf, lerp, lerpAngle, wrapAngle, type Vec2 } from '../sim/math';
@@ -11,6 +12,7 @@ import { MOUNT_YAW } from '../sim/physics';
 import type { Robot, RobotPart } from '../sim/robot';
 import { insideMargin } from '../sim/rules';
 import { buildArena, type Arena } from './arena';
+import { Drops } from './drops';
 import { Effects } from './effects';
 import { ARM, FLAIL_REACH, PAINT, buildRobot, type PartModel, type RobotModel } from './models';
 import { TyreMarks } from './marks';
@@ -23,6 +25,13 @@ const FIGHT_DISTANCE = 18.5;
 const GROUP_DISTANCE = 20;
 const INTRO_DISTANCE = 24;
 const PITCH = CAMERA_PITCH * DEG;
+
+const MOODS = {
+  day: { sky: 0xe4eef5, ground: 0x5b5145, soft: 1.7, sun: 0xffe9c8, hard: 2.9, haze: 0x15191c },
+  warm: { sky: 0xffdcc0, ground: 0x6b3a22, soft: 1.55, sun: 0xffc48a, hard: 3, haze: 0x1f1411 },
+  cold: { sky: 0xd8efff, ground: 0x53687a, soft: 1.95, sun: 0xeaf4ff, hard: 2.7, haze: 0x1b2a36 },
+  night: { sky: 0x9fb4e8, ground: 0x4a3550, soft: 1.35, sun: 0xfff0d8, hard: 3.3, haze: 0x0c0d18 },
+} as const;
 
 interface Actor {
   model: RobotModel;
@@ -56,10 +65,13 @@ export class View {
   readonly effects = new Effects();
   private marks = new TyreMarks();
   reducedMotion = false;
+  /** What the rig on show has had done to its own weapon. */
+  tune: Tune = UNTUNED;
 
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 90);
   private sun: THREE.DirectionalLight;
+  private sky = new THREE.HemisphereLight(0xe4eef5, 0x5b5145, 1.7);
   private arena: Arena;
   private actors: Actor[] = [];
   private showcase: RobotModel | null = null;
@@ -71,6 +83,7 @@ export class View {
     chevrons: buildChevrons(), saw: buildSawFan(), aim: buildAimLine(true), shove: buildShoveFan(), flame: buildFlameFan(), whirl: buildWhirlRing(), slash: buildSlashFan(),
   }));
   private cone = buildCone();
+  private drops = new Drops();
   private beaconPulse = 0;
   /** Two of each, one per action button. */
   private aimLines = [buildAimLine(), buildAimLine()];
@@ -101,7 +114,7 @@ export class View {
     this.scene.background = new THREE.Color(0x15191c);
     this.scene.fog = new THREE.Fog(0x15191c, 28, 52);
 
-    this.scene.add(new THREE.HemisphereLight(0xe4eef5, 0x5b5145, 1.7));
+    this.scene.add(this.sky);
     this.sun = new THREE.DirectionalLight(0xffe9c8, 2.9);
     this.sun.shadow.mapSize.set(1024, 1024);
     const s = this.sun.shadow.camera;
@@ -113,7 +126,7 @@ export class View {
     this.scene.add(rim);
 
     this.arena = buildArena();
-    this.scene.add(this.arena.group, this.effects.group, this.marks.mesh,
+    this.scene.add(this.arena.group, this.effects.group, this.marks.mesh, this.drops.group,
       ...this.overlays().map((o) => o.mesh));
     this.showcaseShadow = this.makeBlob(3.4, 3.8);
     this.scene.add(this.showcaseShadow);
@@ -131,6 +144,18 @@ export class View {
     }
     this.layout = next;
     if (next) this.scene.add(next.group);
+  }
+
+  /** Each kind of place has its own light and haze. */
+  private setMood(mood: keyof typeof MOODS): void {
+    const m = MOODS[mood];
+    this.sky.color.setHex(m.sky);
+    this.sky.groundColor.setHex(m.ground);
+    this.sky.intensity = m.soft;
+    this.sun.color.setHex(m.sun);
+    this.sun.intensity = m.hard;
+    (this.scene.background as THREE.Color).setHex(m.haze);
+    this.scene.fog!.color.setHex(m.haze);
   }
 
   setLowQuality(low: boolean): void {
@@ -189,8 +214,10 @@ export class View {
     this.dropActors();
     this.dropShowcase();
     this.setLayout(null);
+    this.setMood('day');
     this.effects.clear();
-    this.showcase = buildRobot(id, fittings, STOCK[id].map((f) => f.part));
+    this.drops.clear();
+    this.showcase = buildRobot(id, fittings, STOCK[id].map((f) => f.part), [], this.tune);
     this.showcase.root.rotation.y = yaw;
     this.scene.add(this.showcase.root);
     this.showcaseShadow.visible = true;
@@ -209,6 +236,7 @@ export class View {
     this.dropActors();
     this.showcaseShadow.visible = false;
     this.effects.clear();
+    this.drops.clear();
     this.hurtLife = 0;
     this.shake = 0;
     this.rush = 0;
@@ -216,13 +244,14 @@ export class View {
     this.focus = { x: 0, z: 0 };
     this.look = { x: 0, z: 0 };
     this.distance = INTRO_DISTANCE;
+    this.setMood(duel.arena.mood);
     this.setLayout(duel.arena.id === 'yard' ? null : buildLayout(duel.arena, this.arena.nearWall));
     for (const o of this.overlays()) o.mesh.visible = false;
     const crowded = duel.robots.length > 2;
     this.actors = duel.robots.map((r) => {
       // The single duel has no breakable parts, but its enemy should look the same.
       const gear = r.index > 0 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.fittings;
-      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : [], r.stolen);
+      const model = buildRobot(r.like ?? r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : [], r.stolen, r.index === 0 ? duel.tune : UNTUNED, !!r.like);
       const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
       const marker = r.index > 0 ? enemyMarker(crowded) : playerMarker();
       this.scene.add(model.root, shadow, marker);
@@ -298,6 +327,13 @@ export class View {
         }
         case 'pull':
           fx.ring(duel.robots[e.robot]!.pos, MAGNET.range, 0.45, 0x5fb4ff);
+          break;
+        case 'crash':
+          fx.ring(e.at, e.kind === 'magnet' ? 5 : 3, 0.35, e.kind === 'magnet' ? 0x5fb4ff : 0xffc27a);
+          if (e.kind === 'magnet') break;
+          fx.scrap(e.at, [PAINT.steel, 0x7a3b2c, PAINT.soot], 6);
+          for (let i = 0; i < 6; i++) fx.dust(e.at, forward((i / 6) * Math.PI * 2), 3);
+          bump(0.45);
           break;
         case 'blast':
           fx.ring(e.at, 3.2, 0.32, 0xffa040);
@@ -424,8 +460,9 @@ export class View {
     duel.robots.forEach((r, i) => this.poseActor(this.actors[i]!, r, shown[i]!, dt));
     this.poseOverlays(duel, shown, dt);
     this.effects.setShots(duel.projectiles.map((p) => ({
-      x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z), size: p.aimed ? 1 : 0.6,
+      x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z), size: p.through ? 1.7 : p.power < 0.6 ? 0.55 : p.aimed ? 1 : 0.6,
     })));
+    this.drops.update(duel.drops, this.clock);
     this.effects.setMines(duel.mines.map((m) => ({ x: m.pos.x, z: m.pos.z, mine: m.owner === 0, armed: m.age >= MINE.arm, age: m.age })), this.clock);
     this.beaconPulse -= dt;
     const beacon = duel.mines.find((m) => (m.beacon ?? 0) > 0);
@@ -668,7 +705,7 @@ export class View {
     } else if (state.part === 'swing') {
       const arm = a.arms[index]!;
       const swinging = state.active >= 0;
-      const angle = swinging ? Duel.swingAngle(mount, state.active) : armRest(mount);
+      const angle = swinging ? Duel.swingAngle(mount, state.active, state.back) : armRest(mount);
       // Snap to the simulated angle during the sweep so what you see is what hits.
       const k = 1 - Math.exp(-(!swinging ? 9 : state.active < BLADE.windup ? 45 : 1000) * dt);
       arm.angle += (angle - arm.angle) * k;
@@ -696,7 +733,7 @@ export class View {
       const base = Duel.gunBase(p, gun);
       const from = { x: base.x + me.x - p.pos.x, z: base.z + me.z - p.pos.z };
       const wall = duel.physics.rayWall(from, forward(gun.turret), CANNON.range);
-      line.set(from.x, from.z, gun.turret, wall?.distance ?? CANNON.range);
+      line.set(from.x, from.z, gun.turret, Math.min(wall?.distance ?? CANNON.range, duel.tune.path === 'scatter' ? TUNE.pelletRange : CANNON.range));
     });
 
     const jets = p.parts.filter((x) => x.part === 'flamer');
@@ -715,7 +752,8 @@ export class View {
         fan.mesh.visible = true;
         fan.mesh.position.set(me.x, ARM.y, me.z);
         fan.mesh.rotation.y = me.heading + MOUNT_YAW[arm.mount];
-        fan.mesh.scale.x = arm.mount === 'right' ? -1 : 1;
+        const wide = duel.reachOf(p) / BLADE.reach;
+        fan.mesh.scale.set((arm.mount === 'right') !== arm.back ? -wide : wide, 1, wide);
         u.uHead.value = Duel.bladeAngle(arm.active);
         u.uAlpha.value = arm.active > BLADE.windup ? 0.75 : 0;
       } else {
@@ -832,7 +870,7 @@ export class View {
   private moveCamera(duel: Duel, shown: Placed[], dt: number): void {
     const me = shown[0]!;
     const foe = shown[duel.foe.index]!;
-    const distance = duel.robots.length > 2 || BOSSES.includes(duel.foe.rig.id as EnemyId) ? GROUP_DISTANCE : FIGHT_DISTANCE;
+    const distance = duel.robots.length > 2 || isBoss(duel.foe.rig.id) ? GROUP_DISTANCE : FIGHT_DISTANCE;
     const intro = duel.phase === 'countdown' && duel.countdown > 0.9;
     const gap = Math.hypot(foe.x - me.x, foe.z - me.z);
     const near = clamp(1.25 - gap / 12, 0, 1);
@@ -902,8 +940,8 @@ function poseChain(p: PartModel, angle: number, reach: number): void {
 /** Turn an arm so its tip lies at `angle` as seen from the robot's centre, whatever its pivot. */
 function poseArm(p: PartModel, angle: number, reach: number): void {
   const side = p.fitting.mount === 'left' ? ARM.sideOffset : p.fitting.mount === 'right' ? -ARM.sideOffset : 0;
-  const x = Math.sin(angle) * BLADE.reach * reach - side;
-  const z = Math.cos(angle) * BLADE.reach * reach;
+  const x = Math.sin(angle) * p.reach * reach - side;
+  const z = Math.cos(angle) * p.reach * reach;
   p.mover!.rotation.y = Math.atan2(x, z);
   p.mover!.scale.z = Math.hypot(x, z) / BLADE.reach;
 }

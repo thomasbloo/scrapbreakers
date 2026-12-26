@@ -50,7 +50,7 @@ describe('fights with a clock', () => {
       seen.add(second!.goal!);
       expect(second!.foes.length).toBeLessThanOrEqual(RUN.maxFoes);
       if (second!.goal === 'heist') expect(CARGO).toContain(second!.foes[0]!.parts[0]!.part);
-      later += Number(!!encountersFor(seed, 8)[1]?.goal);
+      later += Number(!!encountersFor(seed, 22)[1]?.goal);
     }
     expect(seen).toEqual(new Set(['survive', 'heist']));
     expect(later).toBeGreaterThan(8);

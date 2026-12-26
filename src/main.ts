@@ -5,8 +5,10 @@ import { TEMPER_IDS, hasTemper } from './config/tempers';
 import { loadSettings, saveSettings } from './app/settings';
 import { STOCK, type Fitting, type Mount } from './config/parts';
 import { rulesOf } from './config/levels';
+import { chapterOf, stepOf } from './config/chapters';
 import { RUN } from './config/run';
 import type { EnemyId, PlayerRigId } from './config/tuning';
+import { UNTUNED, type Tune } from './config/upgrades';
 import type { Rival } from './run/rival';
 import { InputBinder } from './input/bind';
 import { buildCommand } from './input/commander';
@@ -20,6 +22,7 @@ import { $, Hud, WEAPON_NAMES } from './ui/hud';
 import { GarageScreen } from './ui/garage';
 import { SalvageScreen } from './ui/salvage';
 import { buildRigList, fillCrown, fillMenu, fillResult, isLocked, markLocked, showScreen } from './ui/screens';
+import { championKit, usageOf } from './run/champion';
 import { SetupScreen } from './ui/setup';
 import { StopScreen } from './ui/stops';
 import { Cues } from './audio/cues';
@@ -60,7 +63,7 @@ class App {
   private setup: SetupScreen;
   private garage: GarageScreen;
   /** Test builds from the menu garage, kept while the page is open. */
-  private builds: Partial<Record<PlayerRigId, Fitting[]>> = {};
+  private builds: Partial<Record<PlayerRigId, { fittings: Fitting[]; tune: Tune }>> = {};
   /** The single fight uses a test build from the menu garage. */
   private testing = false;
   private pending: DuelResult | null = null;
@@ -95,7 +98,10 @@ class App {
     });
 
     this.markRig = buildRigList((id) => this.pick(id));
-    const show = (fittings: Fitting[], light: Mount | null) => this.view.showRig(this.rig, fittings, light);
+    const show = (fittings: Fitting[], light: Mount | null, tune = this.run?.tune) => {
+      this.view.tune = tune ?? UNTUNED;
+      this.view.showRig(this.rig, fittings, light);
+    };
     const garage = () => {
       this.openScreen('garage');
       this.garage.openRun(this.run!);
@@ -118,12 +124,12 @@ class App {
       back: () => {
         if (this.run) this.showPhase();
         else {
-          this.builds[this.rig] = this.garage.fittings;
+          this.builds[this.rig] = { fittings: this.garage.fittings, tune: this.garage.tune };
           this.menu();
         }
       },
       go: () => {
-        this.builds[this.rig] = this.garage.fittings;
+        this.builds[this.rig] = { fittings: this.garage.fittings, tune: this.garage.tune };
         this.testing = true;
         this.openScreen('setup');
       },
@@ -273,6 +279,7 @@ class App {
     $<HTMLButtonElement>('fight').disabled = locked && !this.files.loadRun();
     $<HTMLButtonElement>('new-run').disabled = locked;
     this.markRig(id);
+    this.view.tune = UNTUNED;
     this.view.showRig(id);
   }
 
@@ -302,7 +309,10 @@ class App {
   private openScreen(id: 'salvage' | 'garage' | 'stop' | 'crown' | 'setup'): void {
     if (this.duel) this.endDuel();
     this.hud.hide();
-    if (id === 'setup') this.view.showRig(this.rig, this.testing ? this.builds[this.rig] : undefined);
+    if (id === 'setup') {
+      this.view.tune = (this.testing && this.builds[this.rig]?.tune) || UNTUNED;
+      this.view.showRig(this.rig, this.testing ? this.builds[this.rig]?.fittings : undefined);
+    }
     this.mode = id;
     showScreen(id);
   }
@@ -312,7 +322,7 @@ class App {
     this.run = null;
     this.testing = false;
     this.openScreen('garage');
-    this.garage.openBench(this.rig, this.builds[this.rig] ?? STOCK[this.rig]);
+    this.garage.openBench(this.rig, this.builds[this.rig]?.fittings ?? STOCK[this.rig], this.builds[this.rig]?.tune ?? UNTUNED);
   }
 
   /** Carry on with the saved run, or start one with the chosen rig. */
@@ -367,6 +377,7 @@ class App {
         break;
       case 'crown': {
         this.openScreen('crown');
+        this.view.tune = run.tune;
         this.view.showRig(this.rig, run.loadout.fittings);
         const opened = this.files.conquer(run.level);
         // Suggest the new level next time.
@@ -404,7 +415,7 @@ class App {
       const { fight, mods } = run.state;
       const e = run.encounter;
       Object.assign(options, {
-        enemies: specsFor(e, fight), freeForAll: e.freeForAll, arena: e.arena, mods, attackers: run.attackers, hurry: rulesOf(run.level).hurry, goal: e.goal,
+        enemies: specsFor(e, fight), freeForAll: e.freeForAll, arena: e.arena, mods, tune: run.tune, attackers: run.attackers, hurry: rulesOf(run.level).hurry, goal: e.goal,
         playerHp: run.loadout.hp, playerFittings: run.loadout.fittings, wear: fight >= RUN.wearFrom,
       } satisfies DuelOptions);
     } else {
@@ -413,14 +424,16 @@ class App {
       options.temper = TEMPER_IDS[Math.floor(Math.random() * TEMPER_IDS.length)];
       options.enemies = options.enemies?.map((e) => (hasTemper(e.id) ? { ...e, temper: TEMPER_IDS[Math.floor(Math.random() * TEMPER_IDS.length)] } : e));
       options.wear = !!options.enemies;
-      if (this.testing) options.playerFittings = this.builds[this.rig];
+      const mine = (this.testing && this.builds[this.rig]?.fittings) || STOCK[this.rig];
+      options.enemies = options.enemies?.map((e) => (e.id === 'champion' ? { ...e, parts: championKit({}, mine) } : e));
+      if (this.testing) Object.assign(options, { playerFittings: this.builds[this.rig]?.fittings, tune: this.builds[this.rig]?.tune });
     }
     this.duel = new Duel(this.rig, options);
     this.duel.player.loose = this.settings.grip ? 0 : 1;
     this.view.startDuel(this.duel);
     this.cues.reset();
     const { arena } = this.duel;
-    const round = !run ? '' : run.state.fight === RUN.boss ? 'Boss' : `Fight ${run.state.fight}`;
+    const round = !run ? '' : run.encounter.tier === 'boss' ? 'Boss' : `Fight ${chapterOf(run.state.fight) === null ? run.state.fight : stepOf(run.state.fight)}`;
     const tip = arena.id !== 'yard' ? `${arena.name}. ${arena.hazard}.` : run ? 'Outlined parts can break. Any you spare are yours to take.' : '';
     const { goal } = this.duel;
     const task = goal === 'survive' ? 'Hold out until the clock stops.' : goal === 'heist' ? 'Wreck it before the clock stops. Spare the part on its tail.' : null;
@@ -490,7 +503,7 @@ class App {
     let rival: Rival | null = null;
     if (run) {
       const met = run.facingRematch ? 'rematch' : run.facingRival ? 'rival' : null;
-      const report = { won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, killer: this.killer(r), escaped: r.by === 'escaped', ...this.lessons(r) };
+      const report = { won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, killer: this.killer(r), escaped: r.by === 'escaped', used: usageOf(r.taken[1]), ...this.lessons(r) };
       const again = run.rematch(report);
       run.finishFight(report);
       rival = run.grudge(report);
@@ -572,7 +585,7 @@ class App {
     return {
       mode: this.mode, rig: this.rig, sound: this.sound.state, fights: this.fights, touches: this.input.touch.activeCount,
       held: { stick: !!this.input.touch.stick, primary: !!this.input.touch.buttons[0].press, second: !!this.input.touch.buttons[1].press, boost: this.input.touch.boostDown },
-      run: this.run && { phase: this.run.phase, fight: this.run.state.fight, wins: this.run.state.wins, mods: this.run.state.mods, ...this.run.loadout, offers: this.run.state.offers, encounter: this.run.encounter },
+      run: this.run && { phase: this.run.phase, fight: this.run.state.fight, wins: this.run.state.wins, mods: this.run.state.mods, tune: this.run.tune, ...this.run.loadout, offers: this.run.state.offers, encounter: this.run.encounter },
       intents: d?.robots.map((r) => r.intent) ?? [], saved: this.files.loadRun()?.phase ?? null, arena: d?.arena.id ?? null, out: d?.robots.map((r) => r.out) ?? [],
       enemy: d?.foe.rig.id ?? null, parts: d?.foe.parts.map((p) => ({ part: p.part, intact: p.intact, left: p.durability })) ?? [],
       phase: d?.phase ?? null, time: d?.time ?? 0, intent: d?.foe.intent ?? null, fps: this.fps,

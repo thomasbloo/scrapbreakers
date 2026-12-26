@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { PARTS, type Fitting, type PartId, type Mount } from '../config/parts';
 import { BLADE, RIGS, type RigId } from '../config/tuning';
 import { MOUNT_YAW, gearScale, mountOffset } from '../sim/physics';
+import { TUNE, UNTUNED, type Tune } from '../config/upgrades';
 import { Kit, hullOutline } from './kit';
+import { EXTRAS } from './tuned';
 
 export const PAINT = {
   amber: 0xf59a0c, amberDark: 0xb86a06, ivory: 0xf6ecd2, rubber: 0x17181a, hub: 0x9aa3a8,
@@ -20,6 +22,8 @@ export interface PartModel {
   /** Sweeping arm, turret or ram: whatever this part moves. */
   mover: THREE.Object3D | null;
   barrel: THREE.Object3D | null;
+  /** How far a sweeping arm is drawn at full stretch. */
+  reach: number;
   material: THREE.MeshStandardMaterial;
   /** Bracket-like frame that marks a breakable part. */
   frame: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
@@ -418,6 +422,69 @@ function cycloneBody(): THREE.BufferGeometry {
   return k.build();
 }
 
+/** A crawler crane: cab to one side, boom over the nose, a slab of counterweight behind. */
+function craneBody(): THREE.BufferGeometry {
+  const k = new Kit();
+  k.slab(hullOutline(1.0, 1.4, 1.35, 0.62, 0.6, 0.3), 0.3, 0.8, 0.05, PAINT.enemyDark);
+  k.cyl(0.86, 0.92, 0.18, PAINT.steel, { at: [0, 0.88, 0] }, 14);
+  k.box([1.5, 0.66, 1.7], PAINT.enemy, { at: [0, 1.28, -0.15] });
+  k.box([0.62, 0.6, 0.8], PAINT.enemyPlate, { at: [-0.5, 1.7, 0.42] });
+  k.box([0.5, 0.3, 0.06], 0x9fd4e6, { at: [-0.5, 1.8, 0.84] });
+  // The counterweight is what comes round when you hug it.
+  k.box([1.8, 0.8, 0.5], 0x3a4247, { at: [0, 1.3, -1.2] });
+  for (let i = -2; i <= 2; i++) k.box([0.22, 0.84, 0.04], i % 2 ? PAINT.bone : 0x1d2022, { at: [i * 0.36, 1.3, -1.47] });
+  // Boom: two rails with cross struts, rising over the nose.
+  const tilt = -0.62;
+  const along = (d: number): [number, number] => [1.62 + d * Math.sin(-tilt), -0.2 + d * Math.cos(tilt)];
+  for (const s of [-1, 1]) {
+    const [y, z] = along(1.5);
+    k.box([0.12, 0.14, 3.1], 0xd9a21b, { at: [0.25 + s * 0.2, y, z], rot: [tilt, 0, 0] });
+  }
+  for (let i = 0; i < 6; i++) {
+    const [y, z] = along(0.3 + i * 0.5);
+    k.box([0.44, 0.09, 0.09], i % 2 ? 0x1d2022 : 0xd9a21b, { at: [0.25, y, z], rot: [tilt, 0, 0] });
+  }
+  const [ty, tz] = along(3);
+  k.cyl(0.16, 0.16, 0.34, PAINT.steel, { at: [0.25, ty, tz], rot: [0, 0, Math.PI / 2] }, 10);
+  k.box([0.04, 1.1, 0.04], 0x1d2225, { at: [0.25, ty - 0.55, tz] });
+  k.cyl(0.34, 0.4, 0.16, 0x2b3136, { at: [0.25, ty - 1.15, tz] }, 12);
+  fittings(k, 1.0, 1.35, PAINT.bone);
+  return k.build();
+}
+
+/** A long-nosed tractor with a bull bar. The fifth wheel shows once it has nothing left to pull. */
+function roadtrainBody(): THREE.BufferGeometry {
+  const k = new Kit();
+  k.slab([[0.9, 1.3], [1.0, 0.9], [1.0, -1.3], [-1.0, -1.3], [-1.0, 0.9], [-0.9, 1.3]], 0.3, 0.72, 0.05, PAINT.enemyDark);
+  k.box([1.3, 0.62, 1.15], PAINT.enemy, { at: [0, 1.0, 0.68] });
+  k.box([1.7, 1.0, 0.86], PAINT.enemy, { at: [0, 1.22, -0.3] });
+  k.box([1.5, 0.36, 0.06], 0x9fd4e6, { at: [0, 1.46, 0.15], rot: [-0.14, 0, 0] });
+  k.box([1.74, 0.12, 0.9], PAINT.enemyPlate, { at: [0, 1.76, -0.3] });
+  for (const x of [-0.5, -0.25, 0, 0.25, 0.5]) k.box([0.12, 0.44, 0.06], PAINT.bone, { at: [x, 0.98, 1.27] });
+  for (const s of [-1, 1]) {
+    k.cyl(0.1, 0.1, 1.5, PAINT.steel, { at: [s * 0.94, 1.5, -0.72] }, 8);
+    k.box([0.26, 0.26, 0.8], 0x9aa5ab, { at: [s * 0.96, 0.52, -0.2] });
+  }
+  k.cyl(0.42, 0.42, 0.1, PAINT.steel, { at: [0, 0.78, -1.0] }, 12);
+  k.box([1.9, 0.16, 0.12], PAINT.steel, { at: [0, 0.5, 1.4] });
+  fittings(k, 0.95, 1.3, PAINT.bone);
+  return k.build();
+}
+
+/** An armoured wagon on a bar, with room on its roof. */
+function trailerBody(): THREE.BufferGeometry {
+  const k = new Kit();
+  k.box([1.8, 0.2, 2.3], PAINT.enemyDark, { at: [0, 0.42, 0] });
+  k.box([1.7, 0.56, 2.2], PAINT.enemy, { at: [0, 0.8, 0] });
+  for (const z of [-0.8, -0.27, 0.27, 0.8]) k.box([1.78, 0.5, 0.1], PAINT.enemyPlate, { at: [0, 0.82, z] });
+  k.box([1.3, 0.05, 1.7], 0x2a2f33, { at: [0, 1.09, 0] });
+  for (const s of [-1, 1]) k.box([0.1, 0.07, 2.1], PAINT.bone, { at: [s * 0.8, 1.1, 0] });
+  // The bar it is pulled by.
+  k.box([0.14, 0.1, 0.8], PAINT.steel, { at: [0, 0.42, 1.45] });
+  k.pair([0.1, 0.1, 0.6], PAINT.steel, { at: [0.26, 0.42, 1.3], rot: [0, -0.5, 0] });
+  return k.build();
+}
+
 const FORWARD: [number, number, number] = [Math.PI / 2, 0, 0];
 
 /**
@@ -511,6 +578,18 @@ const PART_BODIES: Record<PartId, (k: Kit, c: Livery) => void> = {
     k.cyl(0.2, 0.2, 0.14, 0xffb02e, { at: [0, 1.2, 0.12] }, 10);
     k.box([1.1, 0.1, 0.3], c.pale, { at: [0, 0.92, 0.04] });
   },
+  hoist(k, c) {
+    k.box([1.0, 0.5, 0.24], c.dark, { at: [0, 0.7, 0.02] });
+    k.cyl(0.32, 0.32, 0.8, PAINT.steel, { at: [0, 0.82, 0.22], rot: [0, 0, Math.PI / 2] }, 12);
+    for (const x of [-0.4, 0.4]) k.cyl(0.4, 0.4, 0.08, 0x5fb4ff, { at: [x, 0.82, 0.22], rot: [0, 0, Math.PI / 2] }, 12);
+    k.box([0.9, 0.1, 0.3], c.pale, { at: [0, 1.16, 0.08] });
+  },
+  winch(k, c) {
+    k.box([1.0, 0.5, 0.24], c.dark, { at: [0, 0.7, 0.02] });
+    k.cyl(0.32, 0.32, 0.8, 0x8a6b3c, { at: [0, 0.82, 0.22], rot: [0, 0, Math.PI / 2] }, 12);
+    for (const x of [-0.4, 0.4]) k.cyl(0.4, 0.4, 0.08, 0xffb02e, { at: [x, 0.82, 0.22], rot: [0, 0, Math.PI / 2] }, 12);
+    k.box([0.9, 0.1, 0.3], c.pale, { at: [0, 1.16, 0.08] });
+  },
   generator(k, c) {
     k.box([0.74, 0.34, 0.42], c.accent, { at: [0, 0.14, 0] });
     for (const x of [-0.22, 0, 0.22]) k.cyl(0.09, 0.09, 0.46, 0xc98a4b, { at: [x, 0.36, 0], rot: [Math.PI / 2, 0, 0] }, 8);
@@ -593,11 +672,11 @@ function sawDisc(c: Livery): THREE.BufferGeometry {
 }
 
 /** Top of each hull, where roof parts stand. */
-const DECK: Record<RigId, number> = { gladiator: 1.02, juggernaut: 1.12, gunner: 0.98, magpie: 0.92, rammer: 1.14, sidewinder: 1.0, mauler: 1.5, marksman: 0.86, drone: 0.82, bruiser: 1.24, bulwark: 1.3, harvester: 1.9, torch: 1.08, welder: 1.2, cyclone: 1.9, courier: 1.14 };
+const DECK: Record<RigId, number> = { gladiator: 1.02, juggernaut: 1.12, gunner: 0.98, magpie: 0.92, rammer: 1.14, sidewinder: 1.0, mauler: 1.5, marksman: 0.86, drone: 0.82, bruiser: 1.24, bulwark: 1.3, harvester: 1.9, torch: 1.08, welder: 1.2, cyclone: 1.9, courier: 1.14, crane: 1.9, roadtrain: 1.4, trailer: 1.12, champion: 1.02 };
 /** Height at which every arm sweeps, and how far a side arm's pivot sits from the centre. */
 export const ARM = { y: 1.12, sideOffset: 0.55 };
 
-function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolean): PartModel {
+function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolean, tune: Tune): PartModel {
   const { part, mount } = fitting;
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, metalness: 0.15 });
   const group = new THREE.Group();
@@ -664,6 +743,26 @@ function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolea
     group.add(mover);
   }
 
+  const extras = EXTRAS[part];
+  if (extras && tune !== UNTUNED) {
+    const look = `${part}-${tune.level}-${tune.path}-${tune.tough}`;
+    const bolt = (key: 'fixed' | 'moving', parent: THREE.Object3D | null) => {
+      if (parent && extras[key](new Kit(), tune)) {
+        const m = add(`${key}-${look}`, () => {
+          const k = new Kit();
+          extras[key](k, tune);
+          return k.build();
+        }, parent);
+        if (key === 'moving' && mount === 'right' && part === 'swing') m.scale.x = -1;
+      }
+    };
+    // On whatever carries the housing, wherever that stands.
+    bolt('fixed', housing);
+    bolt('moving', barrel ?? mover);
+  }
+  const reach = tune.path === 'long' ? TUNE.longReach : BLADE.reach;
+  if (part === 'swing' && tune.path === 'long') mover!.children[0]!.scale.z = 0.88;
+
   const { half, depth } = PARTS[part].size;
   const flat = roof || part === 'swing';
   const box = shared(`frame-${part}-${roof}`, () => {
@@ -677,7 +776,7 @@ function buildPart(id: RigId, fitting: Fitting, livery: Livery, underArm: boolea
   frame.visible = false;
   frame.renderOrder = 5;
   fixed.add(frame);
-  return { fitting, group, spinner, mover, barrel, material, frame };
+  return { fitting, group, spinner, mover, barrel, reach, material, frame };
 }
 
 function lights(id: RigId): THREE.BufferGeometry {
@@ -702,6 +801,14 @@ function lights(id: RigId): THREE.BufferGeometry {
     k.box([0.5, 0.1, 0.12], 0xffb52e, { at: [0, 1.2, 0.4] });
   } else if (id === 'cyclone') {
     k.box([0.7, 0.1, 0.06], 0xff3b20, { at: [0, 1.62, 0.42] });
+  } else if (id === 'crane') {
+    k.box([0.3, 0.1, 0.06], 0xff3b20, { at: [-0.5, 1.52, 0.85] });
+    k.box([0.16, 0.12, 0.16], 0xffa02e, { at: [-0.5, 2.06, 0.3] });
+  } else if (id === 'roadtrain') {
+    k.pair([0.26, 0.14, 0.06], 0xff3b20, { at: [0.72, 0.96, 1.28] });
+    for (const x of [-0.6, -0.2, 0.2, 0.6]) k.box([0.12, 0.08, 0.06], 0xffa02e, { at: [x, 1.86, 0.1] });
+  } else if (id === 'trailer') {
+    k.pair([0.2, 0.1, 0.05], 0xff3b20, { at: [0.6, 0.6, -1.13] });
   } else if (id === 'harvester') {
     k.pair([0.34, 0.14, 0.06], 0xff3b20, { at: [0.26, 1.46, 1.0], rot: [0, 0, 0.35] });
   } else if (id === 'rammer') {
@@ -719,10 +826,21 @@ const BODIES: Record<RigId, () => THREE.BufferGeometry> = {
   gladiator: gladiatorBody, juggernaut: juggernautBody, gunner: gunnerBody, magpie: magpieBody, rammer: rammerBody,
   sidewinder: sidewinderBody, mauler: maulerBody, marksman: marksmanBody, drone: droneBody,
   bruiser: bruiserBody, bulwark: bulwarkBody, harvester: harvesterBody, torch: torchBody, welder: welderBody, cyclone: cycloneBody, courier: courierBody,
+  crane: craneBody, roadtrain: roadtrainBody, trailer: trailerBody, champion: gladiatorBody,
 };
 
+/** The last boss is your own machine in a colour you never painted it. */
+function darken(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const c = g.getAttribute('color');
+  for (let i = 0; i < c.count; i++) {
+    const light = (c.getX(i) + c.getY(i) + c.getZ(i)) / 3;
+    c.setXYZ(i, 0.05 + light * 0.75, light * 0.09, light * 0.14);
+  }
+  return g;
+}
+
 /** `stock` lists the parts that belong to this rig and so wear its colours. */
-export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] = [], stolen: readonly Mount[] = []): RobotModel {
+export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] = [], stolen: readonly Mount[] = [], tune: Tune = UNTUNED, rival = false): RobotModel {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.62, metalness: 0.12 });
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -733,13 +851,14 @@ export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] 
     parent.add(m);
     return m;
   };
-  mesh(`${id}-body`, BODIES[id], body);
+  if (rival) mesh(`${id}-dark`, () => darken(BODIES[id]()), body);
+  else mesh(`${id}-body`, BODIES[id], body);
   mesh(`${id}-lights`, () => lights(id), body, glow);
 
   const width = RIGS[id].mass >= 14 ? 0.42 : RIGS[id].mass <= 9 ? 0.28 : 0.34;
   const track = {
     gladiator: 0.88, juggernaut: 0.94, gunner: 0.86, magpie: 0.8, rammer: 0.9, sidewinder: 0.84, mauler: 1.0,
-    marksman: 0.84, drone: 0.58, bruiser: 0.94, bulwark: 0.98, harvester: 1.18, torch: 0.9, welder: 0.8, cyclone: 1.1, courier: 0.8,
+    marksman: 0.84, drone: 0.58, bruiser: 0.94, bulwark: 0.98, harvester: 1.18, torch: 0.9, welder: 0.8, cyclone: 1.1, courier: 0.8, crane: 1.14, roadtrain: 1.0, trailer: 0.92, champion: 0.88,
   }[id];
   const axle = id === 'drone' ? 0.5 : id === 'harvester' ? 0.9 : 0.72;
   const wheel = id === 'drone' ? 0.75 : id === 'harvester' ? 1.25 : 1;
@@ -747,7 +866,7 @@ export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] 
   const wheels: RobotModel['wheels'] = [];
   const fitted = fittings.find((f) => f.mount === 'wheels')?.part as Exclude<Tyre, 'plain'> | undefined;
   const tyre: Tyre = fitted ?? 'plain';
-  if (tyre === 'tracks') {
+  if (tyre === 'tracks' || id === 'crane') {
     for (const s of [-1, 1]) {
       const belt = mesh('belt', () => beltGeometry(axle), root);
       belt.position.set(s * track, 0, 0);
@@ -766,7 +885,7 @@ export function buildRobot(id: RigId, fittings: Fitting[] = [], stock: PartId[] 
   }
 
   const arm = fittings.some((f) => f.part === 'swing');
-  const parts = fittings.filter((f) => f.mount !== 'wheels').map((f) => buildPart(id, f, stock.includes(f.part) || stolen.includes(f.mount) ? OWN : TAKEN, arm));
+  const parts = fittings.filter((f) => f.mount !== 'wheels').map((f) => buildPart(id, f, stock.includes(f.part) || stolen.includes(f.mount) ? OWN : TAKEN, arm, stock.includes(f.part) && EXTRAS[f.part] ? tune : UNTUNED));
   // Arms stay level with the floor. Everything else leans with the hull.
   for (const p of parts) (['swing', 'flail', 'rotor'].includes(p.fitting.part) ? root : body).add(p.group);
   const back = RIGS[id].half.z + 0.12;

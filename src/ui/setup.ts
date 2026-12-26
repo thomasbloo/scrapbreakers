@@ -1,7 +1,7 @@
 import { ARENAS, ARENA_IDS, type ArenaId } from '../config/arenas';
 import { INTRO } from '../config/parts';
 import { RUN } from '../config/run';
-import { BOSSES, RIGS, type EnemyId, type Goal } from '../config/tuning';
+import { BOSSES, RIGS, isBoss, type EnemyId, type Goal } from '../config/tuning';
 import { ENEMY_LOADOUTS } from '../config/parts';
 import type { DuelOptions } from '../sim/duel';
 import { $ } from './hud';
@@ -15,7 +15,8 @@ const LINES: Line[] = [
   { id: 'welded', name: 'Mauler + Welder', foes: ['mauler', 'welder'], note: 'The Welder keeps repairing its partner. Take it out first.' },
   { id: 'pair', name: 'Rammer + Marksman', foes: ['rammer', 'marksman'], note: 'They work together, but attack one at a time.' },
   { id: 'threeway', name: 'Three-way', foes: ['rammer', 'sidewinder'], freeForAll: true, note: 'Rammer and Sidewinder. They fight each other as well as you.' },
-  ...BOSSES.map(solo),
+  ...BOSSES.filter((id) => id !== 'roadtrain').map(solo),
+  { ...solo('roadtrain'), foes: ['roadtrain', 'trailer', 'trailer'] },
   { ...solo('courier'), goal: 'heist' },
 ];
 
@@ -61,8 +62,8 @@ export class SetupScreen {
     return {
       arena: this.arena, freeForAll: !!freeForAll, ...(goal && { goal }),
       enemies: foes.map((id, i) => {
-        const kit = ENEMY_LOADOUTS[id][i % ENEMY_LOADOUTS[id].length]!;
-        return { id, parts: group ? kit.slice(0, 1) : kit, hp: Math.round(RIGS[id].hp * (group && id !== 'drone' ? RUN.groupHp : 1)) };
+        const kit = ENEMY_LOADOUTS[id][(id === 'trailer' ? i - 1 : i) % ENEMY_LOADOUTS[id].length]!;
+        return { id, parts: group ? kit.slice(0, 1) : kit, hp: Math.round(RIGS[id].hp * (group && id !== 'drone' && !isBoss(id) ? RUN.groupHp : 1)) };
       }),
     };
   }

@@ -1,9 +1,10 @@
-import { TRACK, inRect, sawAt } from '../config/arenas';
+import { inRect, sawAt, trackRules } from '../config/arenas';
 import { PARTS } from '../config/parts';
 import { MIND } from '../config/tempers';
 import {
   BOSS_CHASE, BRUISER_AI as BR, COURIER_AI as CO, CANNON, CYCLONE_AI as CY, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW, TORCH_AI as TO, WELDER_AI as WE,
 } from '../config/tuning';
+import { ChampionAI, CraneAI, TrailerAI, TrainAI } from './bosses';
 import { idleCommand, type Command } from './drive';
 import type { Duel } from './duel';
 import { DEG, clamp, forward, headingOf, wrapAngle, type Vec2 } from './math';
@@ -31,6 +32,10 @@ export function makeController(self: Robot): Controller {
     case 'courier': return new CourierAI();
     case 'harvester': return new HarvesterAI();
     case 'cyclone': return new CycloneAI();
+    case 'crane': return new CraneAI();
+    case 'roadtrain': return new TrainAI();
+    case 'trailer': return new TrailerAI();
+    case 'champion': return new ChampionAI();
     default: return new RammerAI();
   }
 }
@@ -62,7 +67,7 @@ export function steerClear(duel: Duel, self: Robot, cmd: Command, dt: number): v
   };
   for (const t of duel.arena.tracks) {
     // Step off the line before the saw arrives, to whichever side is nearer.
-    const near = [0.15, 0.45, 0.75].some((s) => Math.hypot(sawAt(t, duel.time + s).x - pos.x, sawAt(t, duel.time + s).z - pos.z) < TRACK.radius + self.rig.half.z + 0.15);
+    const near = [0.15, 0.45, 0.75].some((s) => Math.hypot(sawAt(t, duel.time + s).x - pos.x, sawAt(t, duel.time + s).z - pos.z) < trackRules(t).radius + self.rig.half.z + 0.15);
     if (near) {
       leave({ x: Math.sign(pos.x - t.x) || 1, z: 0 });
       return;
@@ -130,7 +135,7 @@ export function steerClear(duel: Duel, self: Robot, cmd: Command, dt: number): v
   const wide = self.rig.half.x + 0.5;
   if (!routed && !cmd.goal) for (const b of duel.arena.blocks) dodge(b, Math.max(b.hx, b.hz) + wide);
   for (const b of duel.barrels) if (!b.gone) dodge(b, 0.45 + wide);
-  for (const t of duel.arena.tracks) dodge(sawAt(t, duel.time + 0.35), TRACK.radius + wide + 0.2);
+  for (const t of duel.arena.tracks) dodge(sawAt(t, duel.time + 0.35), trackRules(t).radius + wide + 0.2);
   for (const r of duel.robots) if (r !== self && r.team === self.team && !r.out && !r.dead) dodge(r.pos, 2.3);
   const l = Math.hypot(x, z) || 1;
   cmd.move = { x: (x / l) * mag, z: (z / l) * mag };
@@ -404,7 +409,7 @@ export class SidewinderAI implements Controller {
 }
 
 /** Drive a circle of the given radius with the target on one side: 1 for the right, -1 for the left. */
-function circle(duel: Duel, self: Robot, foe: Target, radius: number, power: number, cmd: Command, side = 1): void {
+export function circle(duel: Duel, self: Robot, foe: Target, radius: number, power: number, cmd: Command, side = 1): void {
   const zone = duel.zone;
   const dx = foe.pos.x - self.pos.x;
   const dz = foe.pos.z - self.pos.z;
@@ -428,7 +433,7 @@ function circle(duel: Duel, self: Robot, foe: Target, radius: number, power: num
 }
 
 /** Which way a gun would have to point to meet a moving target, and whether its mount allows it. */
-function leadHeading(self: Robot, foe: Target): number {
+export function leadHeading(self: Robot, foe: Target): number {
   const t = (dist(self.pos, foe.pos) / CANNON.speed) * 0.8;
   return headingOf(foe.pos.x + foe.vel.x * t - self.pos.x, foe.pos.z + foe.vel.z * t - self.pos.z);
 }
@@ -577,8 +582,8 @@ export class BruiserAI implements Controller {
   }
 }
 
-/** Aim, lock, charge, stall. Both bosses fall back on it. */
-class BossCharge {
+/** Aim, lock, charge, stall. All bosses fall back on it. */
+export class BossCharge {
   private state: 'aim' | 'charge' | 'stall' = 'aim';
   private t = 0;
   private started = 0;
@@ -621,7 +626,7 @@ class BossCharge {
 }
 
 /** Counts how long you have stayed out of a boss's reach. Then it comes to you. */
-class Impatience {
+export class Impatience {
   private t = 0;
 
   kept(range: number, dt: number): boolean {

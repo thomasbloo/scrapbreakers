@@ -2,7 +2,9 @@ import { ARENAS } from '../config/arenas';
 import { MODS, MOD_RULES, type ModId } from '../config/mods';
 import { INTRO, PARTS, isOutside, type Fitting, type Mount } from '../config/parts';
 import { RUN } from '../config/run';
-import { GOALS } from '../config/tuning';
+import { CHAPTERS, chapterOf, fightName } from '../config/chapters';
+import { GOALS, isBoss } from '../config/tuning';
+import { TUNINGS, priceOf, stepsFor, improve, type StepId, type Tune } from '../config/upgrades';
 import { encounterName, gearOf, type Encounter } from '../run/encounters';
 import type { Plan } from '../run/garage';
 import type { Run } from '../run/run';
@@ -14,13 +16,13 @@ import { MOUNT_NAMES, controlsLine, mountChips, statRows } from './stats';
 
 export interface StopHooks {
   /** Redraw the rig, with one mount lit. */
-  show(fittings: Fitting[], light: Mount | null): void;
+  show(fittings: Fitting[], light: Mount | null, tune?: Tune): void;
   garage(): void;
   /** The run moved to another phase. */
   moved(): void;
 }
 
-type Pick = { kind: 'part'; index: number; mount: Mount | 'store' } | { kind: 'mod' } | { kind: 'repair' } | { kind: 'mend' } | { kind: 'reroll' };
+type Pick = { kind: 'part'; index: number; mount: Mount | 'store' } | { kind: 'mod' } | { kind: 'tune'; step: StepId } | { kind: 'repair' } | { kind: 'mend' } | { kind: 'reroll' };
 
 const lower = (s: string): string => s[0]!.toLowerCase() + s.slice(1);
 
@@ -63,6 +65,7 @@ export class StopScreen {
     $('stop-map').innerHTML = r.phase === 'route' ? drawMap(r.state) : '';
     $('stop-note').classList.remove('bad');
     $('stop-undo').hidden = !r.canUndo;
+    $('stop-reroll').hidden = r.phase !== 'shop';
     $('stop-hull').innerHTML = `<b>${l.scrap} scrap</b> Hull ${Math.round((l.hp / r.maxHp) * 100)}%`;
     if (r.phase === 'route') this.route(r);
     else if (r.phase === 'mods') this.mods(r);
@@ -86,8 +89,10 @@ export class StopScreen {
   private route(r: Run): void {
     const { options, fight, picked } = r.state;
     const forks = options.length > 1;
-    $('stop-title').textContent = fight === RUN.boss ? 'Boss fight' : `Fight ${fight}${fight <= RUN.boss ? ` of ${RUN.boss}` : ''}`;
-    $('stop-sub').textContent = forks ? 'Pick your next fight.' : fight === RUN.boss ? 'This is what you built it for.' : 'Only one way on.';
+    const chapter = chapterOf(fight);
+    const place = chapter === null ? 'Endless circuit' : CHAPTERS[chapter]!.name;
+    $('stop-title').textContent = fightName(fight);
+    $('stop-sub').textContent = `${place}. ${forks ? 'Pick your next fight.' : options[0]!.tier === 'boss' ? 'Boss ahead.' : 'Only one way on.'}`;
     options.forEach((e, i) => {
       this.card(String(i), encounterName(e), [TIER[e.tier], e.foes[0]!.scar ? 'Last round' : e.foes[0]!.stolen ? 'Settle it' : '', e.foes.length === 1 && !e.foes[0]!.stolen && e.foes[0]!.temper ? TEMPERS[e.foes[0]!.temper].name : '', e.freeForAll ? 'Three-way' : '', e.goal ? `${GOALS[e.goal].time} seconds` : ''].filter(Boolean).join(', '),
         this.briefing(e), i === picked, () => {
@@ -104,7 +109,8 @@ export class StopScreen {
       : e.goal === 'heist' ? `${INTRO.courier} If it gets away, you drive on with nothing.`
       : e.freeForAll ? 'They fight each other as well as you.'
       : e.foes.some((f) => f.id === 'welder') ? INTRO.welder
-      : e.foes.length === 1 ? `${INTRO[e.foes[0]!.id]}${temper ? ` ${TEMPERS[temper].name}: ${lower(TEMPERS[temper].note)}` : ''}`
+      : e.foes[0]!.id === 'roadtrain' ? INTRO.roadtrain
+      : e.foes.length === 1 || isBoss(e.foes[0]!.id) ? `${INTRO[e.foes[0]!.id]}${temper ? ` ${TEMPERS[temper].name}: ${lower(TEMPERS[temper].note)}` : ''}`
       : fight >= RUN.pairsFrom ? 'They work together, two attacking at once.' : 'They work together, but attack one at a time while the other comes round your side.';
     $('stop-go').textContent = 'Fight';
     this.hooks.show(r.loadout.fittings, null);
@@ -143,13 +149,14 @@ export class StopScreen {
   private planFor(r: Run, p: Pick): Plan | null {
     if (p.kind === 'part') return r.planBuy(p.index, p.mount);
     if (p.kind === 'mod') return r.planMod();
+    if (p.kind === 'tune') return r.planTune(p.step);
     if (p.kind === 'repair') return r.planRepair();
     if (p.kind === 'mend') return r.planMend();
     return null;
   }
 
   private buy(r: Run, p: Pick): void {
-    const done = p.kind === 'part' ? r.buyPart(p.index, p.mount) : p.kind === 'mod' ? r.buyMod() : p.kind === 'repair' ? r.repair() : p.kind === 'mend' ? r.mendPart() : r.reroll();
+    const done = p.kind === 'part' ? r.buyPart(p.index, p.mount) : p.kind === 'mod' ? r.buyMod() : p.kind === 'tune' ? r.buyTune(p.step) : p.kind === 'repair' ? r.repair() : p.kind === 'mend' ? r.mendPart() : r.reroll();
     if (done && p.kind !== 'repair') this.pick = null;
     this.render();
   }
@@ -175,10 +182,22 @@ export class StopScreen {
     });
     if (shop.mod) cell('mod', MODS[shop.mod].name, 'Modifier', MOD_RULES.price, { kind: 'mod' });
     else cell('mod', 'Sold', 'No modifier left', null, { kind: 'mod' });
+    const tuning = TUNINGS[r.rig];
+    const steps = stepsFor(r.rig, r.tune);
+    const own = PARTS[tuning.part].name;
+    if (steps[0]) cell('tune', 'Upgrade', `Your ${own.toLowerCase()}`, priceOf(steps[0].id), { kind: 'tune', step: steps[0].id });
+    else cell('tune', 'Upgrade', 'Nothing left to do', null, { kind: 'tune', step: 'tough' });
     const hurt = r.loadout.broken[r.worstLoss];
     if (hurt) cell('mend', `Mend ${PARTS[hurt.part].name.toLowerCase()}`, 'Broken off in a fight', RUN.mendPrice, { kind: 'mend' });
     cell('repair', 'Repair hull', `Up to ${Math.round(r.maxHp * RUN.shopRepair)} health`, RUN.repairPrice, { kind: 'repair' });
-    cell('reroll', 'New stock', 'Cannot be undone', r.rerollPrice, { kind: 'reroll' });
+    const swap = $('stop-reroll');
+    swap.innerHTML = `New stock<small>${r.rerollPrice} scrap</small>`;
+    swap.classList.toggle('dear', r.rerollPrice > scrap);
+    swap.setAttribute('aria-pressed', String(p?.kind === 'reroll'));
+    swap.onclick = () => {
+      this.pick = { kind: 'reroll' };
+      this.render();
+    };
 
     let after = fittings;
     let light: Mount | null = null;
@@ -188,7 +207,9 @@ export class StopScreen {
       const part = p.kind === 'part' ? shop.parts[p.index]! : null;
       if (plan?.ok) after = plan.loadout.fittings;
       if (p.kind === 'part' && p.mount !== 'store') light = p.mount;
-      note = part ? PARTS[part].effect : p.kind === 'mod' ? `${MODS[shop.mod!].effect} ${this.needs(shop.mod!)}.` : p.kind === 'repair' ? 'Patches the hull now.' : p.kind === 'mend' ? 'Goes back where it was, or to storage if that place is taken.' : 'Replaces everything on the shelf.';
+      const step = p.kind === 'tune' ? steps.find((x) => x.id === p.step) : null;
+      if (step) light = fittings.find((f) => f.part === tuning.part)?.mount ?? null;
+      note = part ? PARTS[part].effect : step ? `${step.effect}${light ? '' : ` Yours is ${r.loadout.broken.some((f) => f.part === tuning.part) ? 'broken off' : 'not fitted'}.`}` : p.kind === 'mod' ? `${MODS[shop.mod!].effect} ${this.needs(shop.mod!)}.` : p.kind === 'repair' ? 'Patches the hull now.' : p.kind === 'mend' ? 'Goes back where it was, or to storage if that place is taken.' : 'Replaces everything on the shelf. This cannot be undone.';
       if (plan && !plan.ok) note = plan.reason;
       else if (plan?.ok && plan.displaced) note += ` Your ${PARTS[plan.displaced].name.toLowerCase()} goes to storage.`;
       const short = p.kind === 'reroll' && scrap < r.rerollPrice;
@@ -202,8 +223,21 @@ export class StopScreen {
           this.render();
         });
       }
+      if (step && steps.length > 1) {
+        for (const x of steps) {
+          const c = document.createElement('button');
+          c.innerHTML = `${x.name}<small>${priceOf(x.id)}</small>`;
+          c.dataset.step = x.id;
+          c.setAttribute('aria-pressed', String(x === step));
+          c.addEventListener('click', () => {
+            this.pick = { kind: 'tune', step: x.id };
+            this.render();
+          });
+          $('stop-mounts').append(c);
+        }
+      }
       const b = document.createElement('button');
-      const price = part ? PARTS[part].price : p.kind === 'mod' ? MOD_RULES.price : p.kind === 'repair' ? RUN.repairPrice : p.kind === 'mend' ? RUN.mendPrice : r.rerollPrice;
+      const price = part ? PARTS[part].price : step ? priceOf(step.id) : p.kind === 'mod' ? MOD_RULES.price : p.kind === 'repair' ? RUN.repairPrice : p.kind === 'mend' ? RUN.mendPrice : r.rerollPrice;
       b.id = 'buy';
       b.className = 'strong';
       b.textContent = `${p.kind === 'repair' ? 'Repair' : p.kind === 'mend' ? 'Mend' : p.kind === 'reroll' ? 'Swap stock' : 'Buy'} for ${price}`;
@@ -215,6 +249,6 @@ export class StopScreen {
     $('stop-stats').innerHTML = statRows(r.rig, fittings, after);
     if (after !== fittings) $('stop-hull').innerHTML = controlsLine(r.rig, after);
     $('stop-go').textContent = 'Drive on';
-    this.hooks.show(after, light);
+    this.hooks.show(after, light, p?.kind === 'tune' && steps.length ? improve(r.tune, p.step) : undefined);
   }
 }

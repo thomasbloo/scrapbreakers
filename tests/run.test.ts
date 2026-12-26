@@ -4,7 +4,8 @@ import { ARENAS } from '../src/config/arenas';
 import { MODS, MOD_IDS, MOD_RULES } from '../src/config/mods';
 import { CHASSIS_IDS, PARTS, PART_IDS, PART_RULES, STOCK, powerUsed, type PartId } from '../src/config/parts';
 import { RUN, THREAT } from '../src/config/run';
-import { BOSSES, PLAYER_RIGS, RIGS } from '../src/config/tuning';
+import { CHAPTERS, LAST, chapterOf, endsChapter } from '../src/config/chapters';
+import { BOSSES, FIRST_BOSSES, PLAYER_RIGS, RIGS } from '../src/config/tuning';
 import { encountersFor, specsFor } from '../src/run/encounters';
 import { sellFitted, sellSpare, takeOff } from '../src/run/garage';
 import { Run, type FightReport } from '../src/run/run';
@@ -39,7 +40,7 @@ function memory(): Store & { data: Map<string, string> } {
 }
 
 describe('route', () => {
-  it('follows the six-fight plan, then carries on for good', () => {
+  it('follows the six-fight plan of the first chapter', () => {
     for (let seed = 0; seed < 30; seed++) {
       const ids = (n: number) => encountersFor(seed, n).map((e) => e.foes.map((f) => f.id));
       expect(ids(1)).toEqual([['rammer']]);
@@ -72,9 +73,52 @@ describe('route', () => {
     for (const x of ['torch', 'welder', 'harvester', 'cyclone', 'refinery', 'sawmill']) expect(met).toContain(x);
   });
 
+  it('three chapters of six, each with its own places and its own boss at the end', () => {
+    for (let seed = 0; seed < 30; seed++) {
+      for (let n = 1; n <= LAST; n++) {
+        const options = encountersFor(seed, n);
+        const chapter = CHAPTERS[chapterOf(n)!]!;
+        const ends = endsChapter(n);
+        expect(options.length).toBe(ends || n === 1 || n === 15 ? 1 : 2);
+        for (const e of options) {
+          expect(e.foes.length).toBeLessThanOrEqual(RUN.maxFoes);
+          if (e.tier !== 'boss' && !['pit', 'yard'].includes(e.arena)) expect(chapter.arenas).toContain(e.arena);
+          expect(e.tier === 'boss').toBe(ends || n === 15);
+        }
+      }
+      const boss = (n: number) => encountersFor(seed, n)[0]!.foes.map((f) => f.id);
+      expect(FIRST_BOSSES).toContain(boss(6)[0]);
+      expect([boss(12), boss(15), boss(18)]).toEqual([['crane'], ['roadtrain', 'trailer', 'trailer'], ['champion']]);
+      expect(encountersFor(seed, 13)[0]!.arena).toBe('harbour');
+    }
+  });
+
+  it('no road leads nowhere', () => {
+    for (let seed = 0; seed < 400; seed++) for (let n = 1; n < 26; n++) for (const e of encountersFor(seed, n)) expect(ARENAS[e.arena], `seed ${seed} fight ${n}`).toBeDefined();
+  });
+
+  it('every chapter boss asks whether to stop, and the car carries over', () => {
+    const t = reach(fresh(), 12, 'crown');
+    expect(t.state.wins).toBe(12);
+    const gear = t.loadout.fittings;
+    t.keepFighting();
+    expect(t.loadout.fittings).toEqual(gear);
+    expect(reach(fresh(), 18, 'crown').bank()).toBe(true);
+    expect(reach(fresh(), 19, 'fight').state.fight).toBe(19);
+  });
+
+  it('the Champion arrives in what did the most damage', () => {
+    const t = fresh();
+    const s = reach(t, 17, 'fight').state;
+    const later = new Run({ ...s, used: { flail: 900, saw: 500, swing: 100, mines: 5 } });
+    reach(later, 18, 'route');
+    expect(later.encounter.foes[0]!.id).toBe('champion');
+    expect(later.encounter.foes[0]!.parts.slice(0, 2).map((f) => f.part)).toEqual(['flail', 'saw']);
+  });
+
   it('endless: champions every fifth, never more than three opponents, tougher line-ups before more health', () => {
     for (let seed = 0; seed < 20; seed++) {
-      for (let n = 7; n < 40; n++) {
+      for (let n = LAST + 1; n < 50; n++) {
         const options = encountersFor(seed, n);
         const champion = n % RUN.championEvery === 0;
         for (const e of options) {
@@ -88,8 +132,8 @@ describe('route', () => {
       }
     }
     const worth = (n: number) => encountersFor(3, n)[0]!.foes.reduce((s, f) => s + THREAT[f.id], 0);
-    expect(worth(16)).toBeGreaterThan(worth(7));
-    expect(specsFor(encountersFor(3, 30)[0]!, 30)[0]!.hp).toBeGreaterThan(specsFor(encountersFor(3, 30)[0]!, 7)[0]!.hp);
+    expect(worth(34)).toBeGreaterThan(worth(19));
+    expect(specsFor(encountersFor(3, 32)[0]!, 32)[0]!.hp).toBeGreaterThan(specsFor(encountersFor(3, 32)[0]!, 7)[0]!.hp);
   });
 
   it('the same seed deals the same road, whatever was picked before', () => {
@@ -237,7 +281,7 @@ describe('modifiers', () => {
     full.choose({ kind: 'scrap' });
     const { scrap } = full.loadout;
     full.proceed();
-    expect(full.phase).toBe('route');
+    expect(full.phase).toBe('shop');
     expect(full.loadout.scrap).toBe(scrap + RUN.noModScrap);
   });
 
@@ -252,10 +296,10 @@ describe('shop', () => {
     return new Run({ ...t.state, loadout: { ...t.loadout, scrap } });
   };
 
-  it('opens after fights 2 and 4, then every third win', () => {
+  it('opens after fights 2 and 4 and after the boss of every chapter, then every third win', () => {
     const t = fresh();
     const open: number[] = [];
-    for (let i = 0; i < 500 && t.state.wins < 16; i++) {
+    for (let i = 0; i < 900 && t.state.wins < 25; i++) {
       const s = t.state;
       if (s.phase === 'shop') open.push(s.fight);
       if (s.phase === 'fight') t.finishFight(report({ hp: 110 }));
@@ -267,7 +311,7 @@ describe('shop', () => {
         t.proceed();
       }
     }
-    expect(open).toEqual([2, 4, 9, 12, 15]);
+    expect(open).toEqual([2, 4, 6, 8, 10, 12, 14, 16, 18, 21, 24]);
   });
 
   it('stocks three different parts, one for the chassis, and one modifier not yet owned', () => {

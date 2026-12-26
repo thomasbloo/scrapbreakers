@@ -13,7 +13,7 @@ export type PartId = 'spikes' | 'swing' | 'saw' | 'cannon' | 'piston' | 'magnet'
   | 'flamer' | 'flail' | 'repair'
   | 'grips' | 'drifters' | 'tracks' | 'generator' | 'turbo' | 'torque'
   /** Boss machinery. Never on a player's rig. */
-  | 'motor' | 'drum' | 'rotor';
+  | 'motor' | 'drum' | 'rotor' | 'hoist' | 'winch';
 
 export interface PartDef {
   id: PartId;
@@ -153,6 +153,16 @@ export const PARTS: Record<PartId, PartDef> = {
     id: 'rotor', name: 'Rotor', mounts: [], mass: 0, power: 0, action: null, price: 0,
     effect: 'Swings one of the Cyclone\'s chains. A surviving one makes a flail.',
     size: { half: 0.55, depth: 0.42 }, solid: true, loot: 'flail', durability: 70,
+  },
+  hoist: {
+    id: 'hoist', name: 'Hoist', mounts: [], mass: 0, power: 0, action: null, price: 0,
+    effect: 'Works the Crane\'s magnet. A surviving one makes a magnet for you.',
+    size: { half: 0.6, depth: 0.42 }, solid: true, loot: 'magnet', durability: 80,
+  },
+  winch: {
+    id: 'winch', name: 'Winch', mounts: [], mass: 0, power: 0, action: null, price: 0,
+    effect: 'Keeps the Crane\'s wrecks coming. A surviving one makes a shove piston.',
+    size: { half: 0.6, depth: 0.42 }, solid: true, loot: 'piston', durability: 80,
   },
 };
 /** Everything a player can own. */
@@ -294,6 +304,21 @@ export const ENEMY_LOADOUTS: Record<EnemyId, Fitting[][]> = {
   cyclone: [
     [{ part: 'rotor', mount: 'left' }, { part: 'rotor', mount: 'right' }],
   ],
+  crane: [
+    [{ part: 'hoist', mount: 'left' }, { part: 'winch', mount: 'right' }],
+  ],
+  // The cab's own plating is its trailers' doing.
+  roadtrain: [
+    [{ part: 'plate', mount: 'front' }],
+  ],
+  trailer: [
+    [{ part: 'cannon', mount: 'roof' }],
+    [{ part: 'mines', mount: 'rear' }],
+  ],
+  // Replaced by whatever the player used most.
+  champion: [
+    [{ part: 'swing', mount: 'front' }, { part: 'saw', mount: 'left' }],
+  ],
 };
 
 /** Enemy stats already include their gear. Losing a part takes its effect away. */
@@ -329,6 +354,10 @@ export const INTRO: Record<EnemyId, string> = {
   bulwark: 'Its nose is shielded. Bait the shove and get behind it.',
   harvester: 'Pulls you into its drum. Its nose stops bullets. Break both side motors.',
   cyclone: 'Spins after you with two flails. Lead it into something solid. Its nose stops bullets.',
+  crane: 'Drops wrecks on marked spots. Its magnet holds you under the next one, so save a boost.',
+  roadtrain: 'The trailers armour the cab. Take them off one by one, or go straight for the driver.',
+  trailer: 'Towed by the Road Train.',
+  champion: 'Built like yours, with the parts you used most.',
 };
 
 export const rigOf = (id: EnemyId): RigDef => RIGS[id];

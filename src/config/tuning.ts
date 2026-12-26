@@ -1,7 +1,7 @@
 // Every gameplay number lives here. Units: metres, seconds, degrees, HP.
 
 export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner' | 'magpie';
-export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'torch' | 'welder' | 'drone' | 'bruiser' | 'bulwark' | 'harvester' | 'cyclone' | 'courier';
+export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'torch' | 'welder' | 'drone' | 'bruiser' | 'bulwark' | 'harvester' | 'cyclone' | 'courier' | 'crane' | 'roadtrain' | 'trailer' | 'champion';
 export type RigId = PlayerRigId | EnemyId;
 /** What an action button does. The brake belongs to a chassis, the rest to equipment. */
 export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'shove' | 'magnet' | 'flame' | 'spin' | 'none';
@@ -193,9 +193,41 @@ export const RIGS: Record<RigId, RigDef> = {
     screen: 0.6,
     signature: 'Whirling flails', hint: '',
   },
+  crane: {
+    id: 'crane', name: 'Crane', hp: 290, mass: 18, maxSpeed: 4.4, turnDeg: 130,
+    half: { x: 1.2, z: 1.45 },
+    boost: { mult: 2.6, duration: 0.6, cooldown: 1.4, steer: 0, grip: 9 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Drops wrecks', hint: '',
+  },
+  roadtrain: {
+    id: 'roadtrain', name: 'Road Train', hp: 220, mass: 17, maxSpeed: 5.6, turnDeg: 135,
+    half: { x: 1.05, z: 1.4 },
+    boost: { mult: 2.2, duration: 0.75, cooldown: 1.6, steer: 0, grip: 9 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Armoured cab', hint: '',
+  },
+  trailer: {
+    id: 'trailer', name: 'Trailer', hp: 95, mass: 12, maxSpeed: 8, turnDeg: 200,
+    half: { x: 0.95, z: 1.2 },
+    boost: { mult: 1, duration: 0.1, cooldown: 9, steer: 0, grip: 9 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'In tow', hint: '',
+  },
+  champion: {
+    id: 'champion', name: 'Champion', hp: 270, mass: 13, maxSpeed: 8.4, turnDeg: 230,
+    half: { x: 0.9, z: 1.2 },
+    boost: { mult: 1.75, duration: 0.55, cooldown: 1.6, steer: 0, grip: 9 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Your own weapons', hint: '',
+  },
 };
 
-export const BOSSES: EnemyId[] = ['harvester', 'cyclone'];
+/** One of these ends the first chapter. The later chapters have their own. */
+export const FIRST_BOSSES: EnemyId[] = ['harvester', 'cyclone'];
+export const BOSSES: EnemyId[] = [...FIRST_BOSSES, 'crane', 'roadtrain', 'champion'];
+/** Bosses and whatever is part of one. */
+export const isBoss = (id: RigId): boolean => id === 'trailer' || BOSSES.includes(id as EnemyId);
 
 export const PLAYER_RIGS: PlayerRigId[] = ['gladiator', 'juggernaut', 'gunner', 'magpie'];
 /** Has to be earned: beat a boss with any other rig. */
@@ -368,6 +400,33 @@ export const CYCLONE_AI = {
   openingGrace: 1.6, wait: 0.9, startRange: 8, warn: 0.95, whirl: 2.7, creep: 0.85, turnDeg: 100,
   radius: 3.1, brokenRadius: 2.4, damage: 6,
   dizzy: 2, crashed: 3, lungeAt: 1.3,
+};
+
+/** Drops wrecks where you are and where you are going. The magnet holds you under the next one: a boost gets you out. */
+export const CRANE_AI = {
+  openingGrace: 1.5, range: 7, wait: 1.1, slowWait: 2, recover: 2,
+  warn: 1.15, gap: 0.5, radius: 1.55, damage: 18, push: 7, stagger: 0.35,
+  magnetWarn: 1, pull: 1.5, pullRange: 5, pullSpeed: 6, accel: 42, underMagnet: 1.75,
+  /** Stay this close for `patience` seconds and the counterweight comes round. */
+  hug: 3.9, patience: 1, spinWarn: 0.95, spin: 1, spinRadius: 3.3, spinDamage: 7,
+};
+
+/** The cab's plating and speed by how many trailers it still has: none, one, two. */
+export const TRAIN_AI = {
+  openingGrace: 1.6, range: 6.5, armor: [0, 0.35, 0.6], speed: [7.4, 6.4, 5.6], wait: [1.2, 2.2, 2.8],
+};
+
+export const TRAILER_AI = {
+  /** Length of half a tow bar, and how fast a wagon may catch up after the one in front of it is gone. */
+  bar: 0.32, catchUp: 13, turn: 5,
+  first: 2.4, wait: 2.6, warn: 0.85, lock: 0.3, burst: 3, reload: 1.6, mineEvery: 3.6, mines: 2,
+};
+
+/** The last one drives what you drive and fights with what you used most. */
+export const CHAMPION_AI = {
+  openingGrace: 1.6, chargeEvery: 6, patience: 1.4, breakTime: 0.7,
+  /** Its weapons wait this long before the first go and between goes. */
+  first: 2.2, rest: 2.6,
 };
 
 /** The Harvester's nose. Bites like a slow, heavy saw while it runs. */

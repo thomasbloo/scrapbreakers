@@ -1,11 +1,14 @@
 import { MODS, MOD_IDS, MOD_RULES, type ModId } from '../config/mods';
 import { CHASSIS_IDS, GEAR_IDS, PARTS, PREFERENCE, STOCK, fitRig, isArmed, type Fitting, type Mount, type PartId } from '../config/parts';
 import { rulesOf } from '../config/levels';
+import { endsChapter, shopAfter } from '../config/chapters';
 import { RUN } from '../config/run';
 import { RIGS, type EnemyId, type PlayerRigId, type RigDef } from '../config/tuning';
 import { encountersFor, stream, type Encounter } from './encounters';
+import { UNTUNED, improve, priceOf, stepsFor, type StepId, type Tune } from '../config/upgrades';
 import type { WeaponId } from '../sim/duel';
 import { makeRematch, makeRival, type Rival } from './rival';
+import { addUsage, championKit, type Usage } from './champion';
 import { mend, place, store, type Loadout, type Plan } from './garage';
 
 export type { Loadout } from './garage';
@@ -45,6 +48,8 @@ export interface FightReport {
   escaped?: boolean;
   /** What did most of the damage to the opponent, and what the one that matters learned of your dodging. */
   how?: WeaponId | null;
+  /** Damage done with each of your parts. */
+  used?: Usage;
   habit?: number;
 }
 
@@ -77,6 +82,10 @@ export interface RunState {
   readonly rival?: Rival | null;
   /** One you have beaten once already, back for more. */
   readonly rematch?: Rival | null;
+  /** What has been done to the rig's own weapon. */
+  readonly tune?: Tune;
+  /** What did the work so far, for whoever is taking notes. */
+  readonly used?: Usage;
 }
 
 export const rivalsOf = (s: Pick<RunState, 'rival' | 'rematch'>): Rival[] => [s.rival, s.rematch].filter((r) => !!r);
@@ -112,6 +121,7 @@ export class Run {
   /** Two of a team may attack at once. */
   get attackers(): number { return this.s.fight >= RUN.pairsFrom || rulesOf(this.level).pairs ? 2 : 1; }
   get rig(): PlayerRigId { return this.s.rig; }
+  get tune(): Tune { return this.s.tune ?? UNTUNED; }
   get phase(): Phase { return this.s.phase; }
   /** The fight at hand is against whoever ended the last run. */
   get facingRival(): boolean { return this.encounter.foes.some((f) => !!f.stolen); }
@@ -168,8 +178,9 @@ export class Run {
     const s = this.s;
     if (s.phase !== 'fight') return false;
     const time = s.time + report.time;
+    const used = addUsage(s.used ?? {}, report.used ?? {});
     if (report.escaped) {
-      this.toShop({ time, loadout: { ...this.damaged(s.loadout, report.lost ?? []), hp: Math.max(1, report.hp) } });
+      this.toShop({ time, used, loadout: { ...this.damaged(s.loadout, report.lost ?? []), hp: Math.max(1, report.hp) } });
       this.history = [];
       return true;
     }
@@ -180,7 +191,7 @@ export class Run {
     };
     const intact = report.parts.filter((p) => p.intact).map((p) => p.part);
     return this.set({
-      phase: s.fight === RUN.boss ? 'crown' : 'salvage', time, loadout, wins: s.wins + 1, elites: s.elites + (tier === 'standard' ? 0 : 1),
+      phase: endsChapter(s.fight) ? 'crown' : 'salvage', time, used, loadout, wins: s.wins + 1, elites: s.elites + (tier === 'standard' ? 0 : 1),
       broken: report.parts.filter((p) => !p.intact).map((p) => p.part), offers: this.withMend(loadout, this.salvageOffers(loadout, intact)), choice: null,
     }, 'final');
   }
@@ -335,16 +346,19 @@ export class Run {
 
   private toShop(change: Partial<RunState>): boolean {
     const { fight } = this.s;
-    const due = RUN.shops.includes(fight) || (fight > RUN.boss && fight % RUN.shopEvery === 0);
-    if (!due) return this.toRoute(change);
+    if (!shopAfter(fight)) return this.toRoute(change);
     const next = { ...this.s, ...change };
     return this.set({ ...change, phase: 'shop', shop: this.stock(next, 0) }, 'remember');
   }
 
   private toRoute(change: Partial<RunState>): boolean {
+    const next = { ...this.s, ...change };
     const fight = this.s.fight + 1;
+    // The Champion turns up in what has worked best for you.
+    const options = encountersFor(this.s.seed, fight, this.level, rivalsOf(this.s)).map((e) => (e.foes[0]!.id !== 'champion' ? e
+      : { ...e, foes: e.foes.map((f) => (f.id === 'champion' ? { ...f, parts: championKit(next.used ?? {}, next.loadout.fittings) } : f)) }));
     return this.set({
-      ...change, phase: 'route', fight, options: encountersFor(this.s.seed, fight, this.level, rivalsOf(this.s)), picked: 0, choice: null, offers: [], broken: [], modOffers: [],
+      ...change, phase: 'route', fight, options, picked: 0, choice: null, offers: [], broken: [], modOffers: [],
     }, 'remember');
   }
 
@@ -413,6 +427,18 @@ export class Run {
     const plan = this.planMod();
     const shop = this.s.shop!;
     return plan.ok && this.set({ loadout: plan.loadout, mods: [...this.s.mods, shop.mod!], shop: { ...shop, mod: null } }, 'remember');
+  }
+
+  planTune(step: StepId): Plan {
+    const l = this.s.loadout;
+    if (this.s.phase !== 'shop' || !stepsFor(this.rig, this.tune).some((x) => x.id === step)) return refuse('Already done.');
+    return this.short(priceOf(step)) ?? { ok: true, displaced: null, loadout: { ...l, scrap: l.scrap - priceOf(step) } };
+  }
+
+  /** Work on the rig's own weapon. It stays that way for the run. */
+  buyTune(step: StepId): boolean {
+    const plan = this.planTune(step);
+    return plan.ok && this.set({ loadout: plan.loadout, tune: improve(this.tune, step) }, 'remember');
   }
 
   planRepair(): Plan {

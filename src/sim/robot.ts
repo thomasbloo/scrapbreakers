@@ -1,17 +1,17 @@
 import { PARTS, PART_RULES, actionsOf, isOutside, ownDurability, type Fitting, type Mount, type PartId } from '../config/parts';
-import { CANNON, type PrimaryKind, type RigDef } from '../config/tuning';
+import { CANNON, type PlayerRigId, type PrimaryKind, type RigDef } from '../config/tuning';
 import type { Vec2 } from './math';
 import type { Mind } from './mind';
 import type { HullBody } from './physics';
 
 export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
   | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck'
-  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn' | 'flee'
+  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn' | 'flee' | 'lift' | 'lure'
   | 'wait' | 'doubt' | 'guard' | 'gloat' | 'flank' | 'overrun';
 
 /** Attacks in progress. Team mates wait their turn, and nothing steers mid-attack. */
 export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([
-  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl', 'swingwarn', 'pullwarn',
+  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl', 'swingwarn', 'pullwarn', 'lift', 'lure',
 ]);
 
 export interface RobotPart extends Fitting {
@@ -29,6 +29,8 @@ export interface RobotPart extends Fitting {
   active: number;
   /** This sweep or shove has already landed. */
   landed: boolean;
+  /** Blades only: on the way back of a double swing. */
+  back: boolean;
   /** Robots this sweep has already cut. */
   struck: number[];
   /** Guns only: world heading of the barrel, and its magazine. */
@@ -97,6 +99,8 @@ export class Robot {
 
   /** Fight time of the most recent hard impact of any kind. */
   lastImpactAt = -Infinity;
+  /** When a battering ram last sent it flying. */
+  battered = -Infinity;
   outside = false;
   /** Destruction has been announced. */
   fallen = false;
@@ -126,6 +130,11 @@ export class Robot {
   /** When the whirl may next hit each robot. */
   whirlNext: number[] = [];
 
+  /** What it is hitched to. */
+  tow: Robot | null = null;
+  /** The last boss is built like the player's own rig. */
+  like: PlayerRigId | null = null;
+
   /** Mounts carrying something taken from the player in an earlier run. */
   stolen: readonly Mount[] = [];
 
@@ -142,7 +151,7 @@ export class Robot {
   ) {
     this.parts = fittings.filter(isOutside).map((f) => ({
       part: f.part, mount: f.mount, durability: toughness(f.part, wear), full: toughness(f.part, wear), intact: true,
-      cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, struck: [],
+      cooldown: 0, biting: false, buffer: 0, active: -1, landed: false, back: false, struck: [],
       turret: hull.heading, ammo: CANNON.magazine, reload: 0, aiming: false, charge: 0, held: false, heat: 0,
     }));
     this.actions = actionsOf(rig, this.parts).map((a) => ({

@@ -8,7 +8,7 @@ import { COMMITTED, type Intent, type Robot, type RobotPart } from './robot';
 import type { PartId } from '../config/parts';
 
 /** How far away each stolen weapon is worth using, and what the warning and the attack are called. */
-const USE: Partial<Record<PartId, { range: number; warn: Intent; act: Intent; time: number }>> = {
+export const USE: Partial<Record<PartId, { range: number; warn: Intent; act: Intent; time: number }>> = {
   swing: { range: 3.6, warn: 'swingwarn', act: 'press', time: 0.34 },
   piston: { range: 2.9, warn: 'windup', act: 'shove', time: 0.3 },
   cannon: { range: 10, warn: 'aim', act: 'fire', time: 1.2 },
@@ -24,9 +24,11 @@ const USE: Partial<Record<PartId, { range: number; warn: Intent; act: Intent; ti
 export class ThiefAI implements Controller {
   private state: 'own' | 'warn' | 'act' = 'own';
   private t = 0;
-  private rest: number = THIEF.first;
+  private rest: number;
 
-  constructor(private inner: Controller, private slot: number) {}
+  constructor(private inner: Controller, private slot: number, private pace: { first: number; rest: number } = THIEF) {
+    this.rest = pace.first;
+  }
 
   private stop(self: Robot, rest: number): void {
     this.state = 'own';
@@ -63,7 +65,7 @@ export class ThiefAI implements Controller {
       if (part.part === 'flail') self.whirl = { on: false, radius: FLAIL.radius, damage: 0 };
       if (part.part === 'magnet') self.whirl = { on: false, radius: MAGNET.range, damage: 0 };
       // A solid hit knocks it out of the wind-up.
-      if (self.stagger > 0) this.stop(self, THIEF.rest / 2);
+      if (self.stagger > 0) this.stop(self, this.pace.rest / 2);
       else if (this.t >= THIEF.warn) {
         this.state = 'act';
         this.t = 0;
@@ -75,7 +77,7 @@ export class ThiefAI implements Controller {
       act.hold = part.part === 'flamer';
       act.fire = part.part === 'cannon' && part.ammo > CANNON.magazine - THIEF.shots;
       if (this.t >= use.time) {
-        this.stop(self, THIEF.rest);
+        this.stop(self, this.pace.rest);
         if (part.part === 'cannon') part.reload = CANNON.reload;
       }
     }

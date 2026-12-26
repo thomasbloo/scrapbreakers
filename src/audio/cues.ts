@@ -7,13 +7,13 @@ export interface Heard extends Cue { sound: SoundId }
 export interface Report { sounds: Heard[]; /** Milliseconds on, off, on... Empty for nothing. */ buzz: number[] }
 
 const HIT: Partial<Record<WeaponId, SoundId>> = {
-  blade: 'clang', spikes: 'clang', saw: 'grind', drum: 'grind', cannon: 'ping', body: 'thump', wall: 'thump', rebound: 'clang', press: 'clang', fire: 'burn', oil: 'burn', flail: 'clang', track: 'grind',
+  blade: 'clang', spikes: 'clang', saw: 'grind', drum: 'grind', cannon: 'ping', body: 'thump', wall: 'thump', rebound: 'clang', press: 'clang', fire: 'burn', oil: 'burn', flail: 'clang', track: 'grind', load: 'slam', wreck: 'slam',
 };
 
 /** Said the moment an opponent starts to mean it, whether or not it is on screen. */
 const ALERT: Partial<Record<Intent, SoundId>> = {
   telegraph: 'warn', locked: 'danger', spinup: 'warn', press: 'danger', aim: 'warn', aimlock: 'danger', windup: 'warn', intake: 'warn', suck: 'danger',
-  ignite: 'warn', burn: 'danger', swingwarn: 'warn', pullwarn: 'warn', spinwarn: 'warn', whirl: 'danger',
+  ignite: 'warn', burn: 'danger', swingwarn: 'warn', pullwarn: 'warn', spinwarn: 'warn', whirl: 'danger', lift: 'warn', lure: 'warn',
 };
 
 /** Turns what happened into what is heard and felt. No audio here, so it can be tested anywhere. */
@@ -53,6 +53,8 @@ export class Cues {
         case 'shove': say('shove', of(e.robot)); break;
         case 'pull': say('pull', of(e.robot)); break;
         case 'mine': say('drop', e.at); break;
+        case 'hoisted': say('fuse', e.at, 0.4); break;
+        case 'crash': say(e.kind === 'magnet' ? 'pull' : 'slam', e.at, 0.8); break;
         case 'fuse': say('fuse', e.at); break;
         case 'blast': say('blast', e.at); break;
         case 'arc': say('arc', e.to); break;

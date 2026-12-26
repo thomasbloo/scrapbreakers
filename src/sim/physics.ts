@@ -162,6 +162,11 @@ export class PhysicsWorld {
     hull.parts.set(f.mount, c);
   }
 
+  /** Machines on one tow bar pass through each other, and hit everything else as usual. */
+  hitch(hulls: HullBody[]): void {
+    for (const h of hulls) for (const c of h.colliders) c.setCollisionGroups(0x0002fffd);
+  }
+
   removePart(hull: HullBody, mount: Mount): void {
     const c = hull.parts.get(mount);
     if (!c) return;

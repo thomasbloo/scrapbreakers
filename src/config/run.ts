@@ -1,5 +1,4 @@
 // The run: fights, payouts and prices. Units as in tuning.ts.
-import type { ArenaId } from './arenas';
 import type { EnemyId } from './tuning';
 
 export type Tier = 'standard' | 'elite' | 'boss';
@@ -24,10 +23,9 @@ export const RUN = {
   modChoices: 3,
   /** Paid instead of a modifier once every one is owned. */
   noModScrap: 25,
+  /** The first boss. The road itself is in chapters.ts. */
   boss: 6,
-  /** Service stops follow these fights, then every third win. */
-  shops: [2, 4], shopEvery: 3,
-  /** Every fifth fight past the boss is a champion. */
+  /** Endless: every fifth fight is a boss. */
   championEvery: 5,
   maxFoes: 3,
   /** A rival from your last run waits at this fork unless it is a boss. It keeps this many of your parts. */
@@ -38,20 +36,17 @@ export const RUN = {
   surviveHp: 1.4,
   /** Opponents come softer than in a single duel: many fights share one hull. */
   hp: {
-    rammer: 190, sidewinder: 170, mauler: 290, marksman: 130, torch: 145, welder: 120, drone: 72, bruiser: 210, bulwark: 245, harvester: 330, cyclone: 320, courier: 130,
+    rammer: 190, sidewinder: 170, mauler: 290, marksman: 130, torch: 145, welder: 120, drone: 72, bruiser: 210, bulwark: 245, harvester: 345, cyclone: 335, courier: 130, crane: 420, roadtrain: 240, trailer: 100, champion: 390,
   } as Record<EnemyId, number>,
   /** Each machine in a group is this much of its usual self. Drones are always in groups. */
   groupHp: 0.65,
-  /** Endless: health only starts to climb after this fight, by this share per fight. */
-  hpFrom: 12, hpStep: 0.06,
+  /** Health only starts to climb after this fight, by this share per fight. */
+  hpFrom: 8, hpStep: 0.025,
   /** From this fight on, two of a team may attack at once. */
   pairsFrom: 10,
 };
 
 /** What each machine is worth when endless fights are put together. */
 export const THREAT: Record<EnemyId, number> = {
-  drone: 1, rammer: 2, sidewinder: 2, marksman: 2, torch: 2, welder: 2, bruiser: 3, mauler: 3, bulwark: 4, harvester: 6, cyclone: 6, courier: 0,
+  drone: 1, rammer: 2, sidewinder: 2, marksman: 2, torch: 2, welder: 2, bruiser: 3, mauler: 3, bulwark: 4, harvester: 6, cyclone: 6, courier: 0, crane: 6, roadtrain: 6, trailer: 0, champion: 7,
 };
-
-/** Arenas with something in them, for any fight that does not call for its own. */
-export const HAZARD_ARENAS: ArenaId[] = ['containers', 'depot', 'foundry', 'furnace', 'refinery', 'sawmill', 'switchyard'];

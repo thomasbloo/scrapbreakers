@@ -1,9 +1,13 @@
 // Headless runs with scripted drivers. Guides tuning only.
-//   run-balance.ts <rig> [runs] [level]    whole runs, up to fight 12
-//   run-balance.ts <rig> each [fights] [n,n]     every encounter on its own, at full health with stock gear
+//   run-balance.ts <rig> [runs] [level] [driver]    whole runs, up to the end of the last chapter
+//   run-balance.ts <rig> each [fights] [n,n]     every encounter on its own, at full health: stock gear in the first chapter, an improved weapon and one more part after it
 import { rulesOf } from '../src/config/levels';
+import { CHAPTERS, LAST } from '../src/config/chapters';
+import { STOCK, type Fitting } from '../src/config/parts';
+import { stepsFor } from '../src/config/upgrades';
+import { championKit, usageOf } from '../src/run/champion';
 import { RUN } from '../src/config/run';
-import { BLADE, CANNON, SIM, type PlayerRigId } from '../src/config/tuning';
+import { BLADE, CANNON, CRANE_AI, SIM, type PlayerRigId } from '../src/config/tuning';
 import { encounterName, specsFor, type Encounter } from '../src/run/encounters';
 import { Run } from '../src/run/run';
 import { steerClear } from '../src/sim/ai';
@@ -71,6 +75,16 @@ function makeDriver(skill: Skill, rng: () => number) {
       const s = lateral >= 0 ? 1 : -1;
       goal = { x: p.pos.x + f.z * s * 4 + dx * 0.4, z: p.pos.z - f.x * s * 4 + dz * 0.4 };
       urgent = f0 === 'suck' && r < 5;
+    }
+    // Marked spots: out of the circle, and a boost against the pull once the magnet is down.
+    const over = skill.dodge ? d.drops.find((x) => !(x.down && x.kind === 'wreck') && x.age > skill.react
+      && Math.hypot(p.pos.x - x.pos.x, p.pos.z - x.pos.z) < (x.kind === 'magnet' ? CRANE_AI.pullRange + 0.6 : x.radius + 1.8)) : undefined;
+    if (over) {
+      const [ox, oz] = [p.pos.x - over.pos.x, p.pos.z - over.pos.z];
+      const l = Math.hypot(ox, oz) || 1;
+      goal = l > 0.3 ? { x: p.pos.x + (ox / l) * 5, z: p.pos.z + (oz / l) * 5 } : { x: p.pos.x + forward(p.heading).x * 5, z: p.pos.z + forward(p.heading).z * 5 };
+      if (insideMargin(goal, d.zone) < 0.5) goal = { x: p.pos.x - (oz / l) * 5, z: p.pos.z + (ox / l) * 5 };
+      urgent = over.kind === 'magnet' && over.down;
     }
     const nose = ['harvester', 'bulwark', 'torch'].includes(d.foe.rig.id);
     const melee = p.actions[0]?.kind !== 'gun';
@@ -158,8 +172,9 @@ function fight(e: Encounter, n: number, seed: number, skill: Skill, extra: Parti
 }
 
 if (each) {
+  const extra: Partial<DuelOptions> = { tune: { level: 1, path: null, tough: false }, playerFittings: [...STOCK[rig], ...([{ part: 'saw', mount: 'left' }, { part: 'afterburner', mount: 'rear' }] as Fitting[]).filter((f) => !STOCK[rig].some((s) => s.mount === f.mount))] };
   const { encountersFor } = await import('../src/run/encounters');
-  const only = process.argv[5] ? process.argv[5].split(',').map(Number) : [1, 2, 3, 4, 5, 6];
+  const only = process.argv[5] ? process.argv[5].split(',').map(Number) : Array.from({ length: LAST }, (_, i) => i + 1);
   for (const n of only) {
     // Line-ups differ by seed, so results are gathered per line-up.
     const met = new Map<string, Encounter[]>();
@@ -172,7 +187,6 @@ if (each) {
     }
     if (n === RUN.rivalFight || n === RUN.boss) {
       const { makeRival } = await import('../src/run/rival');
-      const { STOCK } = await import('../src/config/parts');
       const ids = n === RUN.boss ? ['harvester', 'cyclone'] as const : ['rammer', 'sidewinder', 'marksman', 'torch', 'bruiser', 'drone'] as const;
       for (const id of ids) {
         const rival = makeRival(id, STOCK[rig], null);
@@ -185,7 +199,9 @@ if (each) {
         let wins = 0;
         const hurt: Record<string, number> = {};
         list.forEach((e, i) => {
-          const r = fight(e, n, i * 31 + 31, DRIVERS[who]!);
+          const kit = extra.playerFittings!;
+          const now = e.foes[0]!.id === 'champion' ? { ...e, foes: e.foes.map((f) => ({ ...f, parts: championKit({}, kit) })) } : e;
+          const r = fight(now, n, i * 31 + 31, DRIVERS[who]!, n > RUN.boss ? extra : {});
           secs.push(r.time);
           if (r.winner === 0) wins++;
           for (const [w, t] of Object.entries(r.taken[0])) hurt[w] = (hurt[w] ?? 0) + t.damage / list.length;
@@ -196,32 +212,33 @@ if (each) {
     }
   }
 } else {
-  for (const [name, skill] of Object.entries(DRIVERS)) {
+  for (const [name, skill] of Object.entries(DRIVERS).filter(([id]) => !process.argv[5] || id === process.argv[5])) {
     const reached: number[] = [];
     const scrap: number[] = [];
     const secs: number[] = [];
     let fought = 0;
     let lostParts = 0;
-    let bosses = 0;
+    const bosses = CHAPTERS.map(() => 0);
     for (let seed = 1; seed <= N; seed++) {
       const run = Run.start(rig, seed * 977, level);
-      for (let guard = 0; guard < 200 && !run.over && run.state.wins < 12; guard++) {
+      for (let guard = 0; guard < 400 && !run.over && run.state.fight <= LAST; guard++) {
         const s = run.state;
         if (s.phase === 'fight') {
-          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods, wear: s.fight >= RUN.wearFrom, attackers: run.attackers, hurry: rulesOf(level).hurry });
+          const r = fight(run.encounter, s.fight, seed * 31 + s.fight, skill, { playerHp: s.loadout.hp, playerFittings: s.loadout.fittings, mods: s.mods, tune: run.tune, wear: s.fight >= RUN.wearFrom, attackers: run.attackers, hurry: rulesOf(level).hurry });
           fought += 1;
           lostParts += r.lost.length;
-          run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, escaped: r.by === 'escaped' });
-          if (run.state.phase === 'crown') bosses += 1;
+          run.finishFight({ won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, escaped: r.by === 'escaped', used: usageOf(r.taken[1]) });
+          if (run.state.phase === 'crown') bosses[s.fight / RUN.boss - 1]! += 1;
         } else if (s.phase === 'salvage') {
           run.choose(run.recommend());
           run.proceed();
         } else if (s.phase === 'crown') run.keepFighting();
-        else if (s.phase === 'mods') run.takeMod(s.modOffers[0]!);
+        else if (s.phase === 'mods') run.takeMod(s.modOffers.find((m) => run.ready(m)) ?? s.modOffers[0]!);
         else if (s.phase === 'shop') {
           scrap.push(s.loadout.scrap);
           while (run.mendPart());
           while (run.loadout.hp < run.maxHp * 0.8 && run.repair());
+          for (const step of stepsFor(rig, run.tune)) if (run.buyTune(step.id)) break;
           for (let i = 0; i < 3; i++) if (run.state.shop!.parts[i]) run.buyPart(i, run.bestSpot(run.state.shop!.parts[i]!));
           run.proceed();
         } else if (s.phase === 'route') {
@@ -233,6 +250,6 @@ if (each) {
       secs.push(run.state.time);
     }
     const past = (n: number) => `${Math.round((reached.filter((w) => w >= n).length / N) * 100)}%`.padStart(5);
-    console.log(rig.padEnd(11), name.padEnd(10), 'won at least', [1, 2, 3, 4, 5, 6, 9].map((n) => `${n}:${past(n)}`).join(' '), `boss ${Math.round((bosses / N) * 100)}%`, ` fighting ${med(secs)} s`, ` scrap at shops ${med(scrap)}`, ` own parts lost per fight ${(lostParts / fought).toFixed(2)}`);
+    console.log(rig.padEnd(11), name.padEnd(10), 'won at least', [1, 2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18].map((n) => `${n}:${past(n)}`).join(' '), `bosses ${bosses.map((b) => `${Math.round((b / N) * 100)}%`).join(' ')}`, ` fighting ${med(secs)} s`, ` scrap at shops ${med(scrap)}`, ` own parts lost per fight ${(lostParts / fought).toFixed(2)}`);
   }
 }

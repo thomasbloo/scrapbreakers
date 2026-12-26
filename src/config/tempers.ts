@@ -1,4 +1,4 @@
-import { BOSSES, type EnemyId } from './tuning';
+import { isBoss, type EnemyId } from './tuning';
 
 /** How a machine is driven. It changes choices and mistakes, never damage or how long a warning lasts. */
 export type Temper = 'hasty' | 'patient' | 'wary' | 'showoff';
@@ -36,7 +36,7 @@ export const TEMPER_IDS = Object.keys(TEMPERS) as Temper[];
 export const PLAIN_TEMPER = PLAIN;
 
 /** Bosses follow their own pattern, a Courier only runs and a Welder only helps. */
-export const hasTemper = (id: EnemyId): boolean => !BOSSES.includes(id) && id !== 'courier' && id !== 'welder';
+export const hasTemper = (id: EnemyId): boolean => !isBoss(id) && id !== 'courier' && id !== 'welder';
 
 export const MIND = {
   /** Below this share of its health a machine changes how it drives. */

@@ -6,6 +6,7 @@ import { RUN } from '../config/run';
 import { GOALS, PLAYER_RIGS, RIGS, type PlayerRigId } from '../config/tuning';
 import { TEMPERS } from '../config/tempers';
 import type { Rival } from './rival';
+import { soundTune } from '../config/upgrades';
 import type { RunState } from './run';
 
 /** The parts of browser storage this needs, so tests can hand in their own. */
@@ -53,6 +54,8 @@ function sound(s: RunState): boolean {
     && s.offers.every((o) => (o.kind !== 'part' && o.kind !== 'mend') || isPart(o.part))
     && (s.level === undefined || (Number.isInteger(s.level) && s.level >= 0 && s.level <= TOP_LEVEL))
     && (!s.rival || soundRival(s.rival)) && (!s.rematch || soundRival(s.rematch))
+    && (s.tune === undefined || soundTune(s.tune, s.rig))
+    && (s.used === undefined || Object.entries(s.used).every(([p, n]) => isPart(p) && Number.isFinite(n)))
     && (s.trail === undefined || Array.isArray(s.trail))
     && (s.phase !== 'shop' || (!!s.shop && s.shop.parts.every((p) => p === null || isPart(p))));
 }

@@ -1,7 +1,8 @@
 import type { ArenaId } from '../config/arenas';
+import { CHAPTERS, LAST, chapterOf, endsChapter } from '../config/chapters';
 import { CARGO, ENEMY_LOADOUTS, PARTS, type Fitting, type Mount } from '../config/parts';
-import { HAZARD_ARENAS, RUN, THREAT, type Tier } from '../config/run';
-import { BOSSES, RIGS, type EnemyId, type Goal } from '../config/tuning';
+import { RUN, THREAT, type Tier } from '../config/run';
+import { FIRST_BOSSES, RIGS, isBoss, type EnemyId, type Goal } from '../config/tuning';
 import { rulesOf } from '../config/levels';
 import { TEMPER_IDS, hasTemper, type Temper } from '../config/tempers';
 import { lesson, rivalFight, type Rival } from './rival';
@@ -36,6 +37,8 @@ function addGear(rng: Rng, kit: Fitting[]): Fitting[] {
 }
 
 function meet(rng: Rng, ids: EnemyId[], tier: Tier, arena: ArenaId, freeForAll = false): Encounter {
+  // A train is one opponent in three pieces, each with its own gear.
+  if (ids[0] === 'roadtrain') return { tier, arena, freeForAll, foes: [{ id: 'roadtrain', parts: ENEMY_LOADOUTS.roadtrain[0]! }, ...ENEMY_LOADOUTS.trailer.map((parts) => ({ id: 'trailer' as const, parts }))] };
   const alone = ids.length === 1;
   return {
     tier, arena, freeForAll,
@@ -45,13 +48,13 @@ function meet(rng: Rng, ids: EnemyId[], tier: Tier, arena: ArenaId, freeForAll =
       const twin = ids.slice(0, i).filter((x) => x === id).length;
       const kit = id === 'drone' ? options[twin % options.length]! : pick(rng, options);
       // In a group each machine shows one target, so the floor stays readable.
-      return { id, parts: alone || BOSSES.includes(id) ? kit : kit.slice(0, 1) };
+      return { id, parts: alone || isBoss(id) ? kit : kit.slice(0, 1) };
     }),
   };
 }
 
-/** Everyone meets one boss first. Champions later on may be either. */
-const bossOf = (seed: number, fight: number): EnemyId => pick(stream(seed, fight, 3), BOSSES);
+/** Everyone meets one of two bosses first. */
+const bossOf = (seed: number, fight: number, from: EnemyId[] = FIRST_BOSSES): EnemyId => pick(stream(seed, fight, 3), from);
 
 /** The choices on the road to a given fight. The same seed always deals the same ones. */
 export function encountersFor(seed: number, fight: number, level = 0, rivals: readonly Rival[] = []): Encounter[] {
@@ -73,17 +76,23 @@ export function encountersFor(seed: number, fight: number, level = 0, rivals: re
     return { ...e, foes };
   }).map((e) => {
     if (e.tier === 'boss') {
-      const room = e.foes.length < RUN.maxFoes && fight === RUN.boss;
+      const room = e.foes.length < RUN.maxFoes && endsChapter(fight);
       return rules.escort && room ? { ...e, foes: [...e.foes, { id: 'drone' as const, parts: ENEMY_LOADOUTS.drone[0]! }] } : e;
     }
     return rules.extraPart && e.foes.length === 1 && !e.foes[0]!.stolen && !e.goal ? { ...e, foes: [{ ...e.foes[0]!, parts: addGear(rng, e.foes[0]!.parts) }] } : e;
   });
 }
 
+/** Where a fight may be held. Beyond the last chapter that is anywhere with something in it. */
+const arenasFor = (fight: number): ArenaId[] => {
+  const c = chapterOf(fight);
+  return c !== null ? CHAPTERS[c]!.arenas : [...new Set(CHAPTERS.flatMap((x) => x.arenas))];
+};
+
 /** Hold out against a gang, or run down a Courier with something dear on its tail. */
 function special(seed: number, fight: number): Encounter {
   const rng = stream(seed, fight, 5);
-  const arena = pick(rng, HAZARD_ARENAS);
+  const arena = pick(rng, arenasFor(fight));
   if (rng() < 0.5) return { ...meet(rng, ['courier'], 'standard', arena), foes: [{ id: 'courier', parts: [{ part: pick(rng, CARGO), mount: 'rear' }] }], goal: 'heist' };
   const gang = pick(rng, [['rammer', 'drone'], ['sidewinder', 'drone'], ['bruiser', 'drone'], ['drone', 'drone', 'drone']] as EnemyId[][]);
   return { ...meet(rng, gang, 'standard', arena), goal: 'survive' };
@@ -91,14 +100,14 @@ function special(seed: number, fight: number): Encounter {
 
 function deal(seed: number, fight: number): Encounter[] {
   const rng = stream(seed, fight, 1);
-  const arenas = [...HAZARD_ARENAS].sort(() => rng() - 0.5);
+  const arenas = [...arenasFor(fight)].sort(() => rng() - 0.5);
   const [a, b] = arenas as [ArenaId, ArenaId];
   switch (fight) {
     case 1: return [meet(rng, ['rammer'], 'standard', 'yard')];
     case 2: {
       const met = (['sidewinder', 'marksman', 'torch'] as EnemyId[]).map((id) => ({ id, k: rng() })).sort((x, y) => x.k - y.k).slice(0, 2).map((x) => x.id);
       // Someone to hide from needs something to hide behind.
-      const free = [a, b].filter((x) => x !== 'containers');
+      const free = arenas.filter((x) => x !== 'containers');
       return met.map((id) => meet(rng, [id], 'standard', id === 'marksman' ? 'containers' : free.shift()!));
     }
     case 3: return [meet(rng, ['drone', 'drone'], 'standard', a), rng() < 0.5 ? meet(rng, ['mauler'], 'elite', b) : meet(rng, ['rammer', 'welder'], 'elite', b)];
@@ -108,23 +117,41 @@ function deal(seed: number, fight: number): Encounter[] {
       rng() < 0.6 ? meet(rng, ['bulwark'], 'elite', b) : meet(rng, ['bruiser', 'welder'], 'elite', b),
     ];
     case RUN.boss: return [meet(rng, [bossOf(seed, fight)], 'boss', 'containers')];
+    // The Foundry
+    case 7: return [meet(rng, ['torch', 'drone'], 'standard', a), meet(rng, ['mauler'], 'elite', b)];
+    case 8: return [meet(rng, pick(rng, [['bruiser', 'drone'], ['marksman', 'drone'], ['sidewinder', 'drone']] as EnemyId[][]), 'standard', a), special(seed, fight)];
+    case 9: return [meet(rng, pick(rng, [['torch', 'mauler'], ['bruiser', 'sidewinder'], ['torch', 'bruiser']] as EnemyId[][]), 'standard', a, true), meet(rng, ['mauler', 'welder'], 'elite', b)];
+    case 10: return [meet(rng, ['bruiser', 'rammer'], 'standard', 'pit'), meet(rng, ['bulwark'], 'elite', b)];
+    case 11: return [meet(rng, ['drone', 'drone', 'drone'], 'standard', a), meet(rng, pick(rng, [['bulwark', 'marksman'], ['bulwark', 'torch']] as EnemyId[][]), 'elite', b)];
+    case 12: return [meet(rng, ['crane'], 'boss', 'foundry')];
+    // The Harbour
+    case 13: return [meet(rng, ['sidewinder', 'marksman'], 'standard', 'harbour'), meet(rng, ['mauler', 'drone'], 'elite', b === 'harbour' ? a : b)];
+    case 14: return [meet(rng, pick(rng, [['mauler', 'torch'], ['bulwark', 'sidewinder'], ['bruiser', 'marksman']] as EnemyId[][]), 'standard', a, true), special(seed, fight)];
+    case 15: return [meet(rng, ['roadtrain'], 'boss', 'switchyard')];
+    case 16: return [meet(rng, ['bruiser', 'torch'], 'standard', 'pit'), meet(rng, ['mauler', 'marksman'], 'elite', b)];
+    case 17: return [
+      meet(rng, pick(rng, [['rammer', 'sidewinder', 'torch'], ['bruiser', 'marksman', 'drone']] as EnemyId[][]), 'standard', a, true),
+      meet(rng, pick(rng, [['bulwark', 'welder'], ['mauler', 'bruiser']] as EnemyId[][]), 'elite', b),
+    ];
+    case LAST: return [meet(rng, ['champion'], 'boss', 'grand')];
     default: return endless(rng, seed, fight, [a, b]);
   }
 }
 
 function endless(rng: Rng, seed: number, fight: number, [a, b]: [ArenaId, ArenaId]): Encounter[] {
-  const past = fight - RUN.boss;
+  const past = fight - LAST;
   if (fight % RUN.championEvery === 0) {
     const guard: EnemyId[] = past < 6 ? ['drone'] : past < 12 ? [pick(rng, ['marksman', 'sidewinder'])] : ['marksman', 'drone'];
-    return [meet(rng, [bossOf(seed, fight), ...guard], 'boss', pick(rng, ['containers', 'depot']))];
+    const boss = bossOf(seed, fight, [...FIRST_BOSSES, 'crane', 'roadtrain']);
+    return [meet(rng, [boss, ...(boss === 'roadtrain' ? [] : guard)], 'boss', boss === 'roadtrain' ? 'switchyard' : boss === 'crane' ? 'foundry' : pick(rng, ['containers', 'depot']))];
   }
-  const budget = Math.min(9, 4 + Math.floor(past / 2));
+  const budget = Math.min(10, 6 + Math.floor(past / 3));
   const team = (rivals = false): EnemyId[] => {
     const out: EnemyId[] = [];
     let left = budget;
     while (out.length < RUN.maxFoes && left > 0) {
       // One of each heavy at most, and never more than two of a kind.
-      const pool = (Object.keys(THREAT) as EnemyId[]).filter((id) => !BOSSES.includes(id) && id !== 'courier' && THREAT[id] <= left
+      const pool = (Object.keys(THREAT) as EnemyId[]).filter((id) => !isBoss(id) && id !== 'courier' && THREAT[id] <= left
         // A Welder needs someone to look after.
         && (id !== 'welder' || (!rivals && out.length > 0 && !out.includes('welder')))
         && out.filter((x) => x === id).length < (THREAT[id] > 2 ? 1 : 2));
@@ -152,7 +179,7 @@ export function specsFor(e: Encounter, fight: number): EnemySpec[] {
   const group = e.foes.length > 1;
   return e.foes.map((f) => ({
     id: f.id, parts: f.parts, ...(f.stolen && { stolen: f.stolen }), ...(f.temper && { temper: f.temper }), ...(f.habit && { habit: f.habit }),
-    hp: f.stolen ? Math.round(Math.max(RUN.rivalMinHp, RUN.hp[f.id] * RUN.rivalHp)) : Math.round(RUN.hp[f.id] * climb * (group && f.id !== 'drone' && !BOSSES.includes(f.id) ? RUN.groupHp : 1) * (e.goal === 'survive' ? RUN.surviveHp : 1)),
+    hp: f.stolen ? Math.round(Math.max(RUN.rivalMinHp, RUN.hp[f.id] * RUN.rivalHp)) : Math.round(RUN.hp[f.id] * climb * (group && f.id !== 'drone' && !isBoss(f.id) ? RUN.groupHp : 1) * (e.goal === 'survive' ? RUN.surviveHp : 1)),
   }));
 }
 
@@ -162,6 +189,7 @@ export function encounterName(e: Encounter): string {
   for (const f of e.foes) count.set(f.id, (count.get(f.id) ?? 0) + 1);
   if (e.goal === 'survive') return 'Hold out';
   if (e.foes[0]!.stolen) return `Rival ${RIGS[e.foes[0]!.id].name}`;
+  if (e.foes[0]!.id === 'roadtrain') return RIGS.roadtrain.name;
   const words = [...count].map(([id, n]) => (n === 1 ? RIGS[id].name : `${n === 2 ? 'Two' : 'Three'} ${id === 'marksman' ? 'marksmen' : `${RIGS[id].name.toLowerCase()}s`}`));
   return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]!;
 }
