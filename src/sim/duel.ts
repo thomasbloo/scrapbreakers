@@ -1,7 +1,7 @@
 import {
   GOALS, THIEF, type Goal,
-  ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, YOUR_RAM, CANNON, DRIVE, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
-  type PlayerRigId, type RigDef,
+  ARENA, BLADE, BODY, BOOST_BUFFER, CHAMPION_AI, CRANE_AI, FLAIL, FLAME, REPAIR, TORCH_AI, TRAILER_AI, YOUR_RAM, CANNON, DRIVE, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
+  isBoss, type PlayerRigId, type RigDef,
 } from '../config/tuning';
 import { ARENAS, BARREL, OIL, PRESS, SPIKED_WALL, SWITCH, VENT, inRect, rectGap, sawAt, trackRules, zoneState, type ZonePhase, type ArenaDef, type ArenaId, type Rect } from '../config/arenas';
 import { MOD_RULES, type ModId } from '../config/mods';
@@ -13,20 +13,21 @@ import { Mind, MindAI } from './mind';
 import { idleAction, idleCommand, stepDrive, type ActionInput, type Command } from './drive';
 import { DEG, clamp, forward, headingOf, makeRng, wrapAngle, type Vec2 } from './math';
 import { MOUNT_YAW, PhysicsWorld, mountOffset, type Contact } from './physics';
-import { ThiefAI } from './thief';
+import { follow } from './bosses';
+import { ThiefAI, USE } from './thief';
 import { COMMITTED, Robot, type Chain, type RobotPart, type Wear } from './robot';
 import {
   bodyCheckDamage, clampInside, footprintGap, hitSide, insideMargin, isFlank, spikeDamage, spikesBite, wallDamage, zoneScale, type HitSide,
 } from './rules';
 
 export type WeaponId = 'blade' | 'spikes' | 'saw' | 'cannon' | 'piston' | 'mine' | 'arc' | 'body' | 'wall' | 'zone'
-  | 'drum' | 'rebound' | 'press' | 'fire' | 'barrel' | 'flame' | 'flail' | 'oil' | 'track' | 'load';
+  | 'drum' | 'rebound' | 'press' | 'fire' | 'barrel' | 'flame' | 'flail' | 'oil' | 'track' | 'load' | 'wreck';
 
 /** Hits by touch, which are what charges an arc coil. The arc itself is not one, so it can never feed itself. */
 const CONTACT_HITS: ReadonlySet<WeaponId> = new Set<WeaponId>(['blade', 'spikes', 'saw', 'piston', 'body', 'flail']);
 
 /** Heat and pressure from above do not care which side is armoured. */
-const THROUGH_PLATE: ReadonlySet<WeaponId> = new Set<WeaponId>(['zone', 'press', 'fire', 'oil', 'flame']);
+const THROUGH_PLATE: ReadonlySet<WeaponId> = new Set<WeaponId>(['zone', 'press', 'fire', 'oil', 'flame', 'wreck']);
 
 /** Ramming with no weapon left, as a share of what real spikes would add. */
 const BRACKETS = { front: 0.25, flank: 0.9 };
@@ -77,6 +78,9 @@ export type SimEvent =
   | { type: 'denied'; robot: number; reason: 'range' | 'arc' | 'boost' }
   | { type: 'slam'; zone: number }
   | { type: 'fuse'; at: Vec2 }
+  /** Something a Crane let go of: marked on the floor, then down. */
+  | { type: 'hoisted'; at: Vec2; kind: Drop['kind'] }
+  | { type: 'crash'; at: Vec2; kind: Drop['kind'] }
   | { type: 'mod'; mod: ModId; at: Vec2 }
   | { type: 'flame'; robot: number }
   | { type: 'whirl'; robot: number }
@@ -104,6 +108,9 @@ export interface Projectile {
 
 /** `beacon` is how long it still draws enemies. */
 export interface Mine { id: number; owner: number; pos: Vec2; age: number; beacon?: number }
+
+/** Hanging over a marked spot until `warn` has passed. A magnet then pulls for a while, and a wreck lands on whoever it holds. */
+export interface Drop { id: number; by: number; kind: 'wreck' | 'magnet'; pos: Vec2; age: number; warn: number; radius: number; down: boolean }
 
 export interface Barrel { x: number; z: number; /** Seconds of fuse left, or null while quiet. */ fuse: number | null; gone: boolean; by: number | null }
 
@@ -137,7 +144,7 @@ export interface DuelResult {
 export type Phase = 'countdown' | 'fight' | 'ko' | 'over';
 
 /** One opponent as an encounter describes it. Its parts are always breakable. */
-export interface EnemySpec { id: EnemyId; parts: Fitting[]; hp: number; stolen?: readonly Mount[]; temper?: Temper; /** What it knows of your dodging from before. */ habit?: number }
+export interface EnemySpec { id: EnemyId; parts: Fitting[]; hp: number; stolen?: readonly Mount[]; temper?: Temper; /** What it knows of your dodging from before. */ habit?: number; /** The last boss: whose body it copies. */ like?: PlayerRigId }
 
 export interface DuelOptions {
   seed?: number;
@@ -180,6 +187,7 @@ export class Duel {
   robots: Robot[];
   projectiles: Projectile[] = [];
   mines: Mine[] = [];
+  drops: Drop[] = [];
   result: DuelResult | null = null;
   lastHit: HitInfo | null = null;
   readonly rng: () => number;
@@ -245,7 +253,7 @@ export class Duel {
       parts: options.salvage ? options.enemyParts ?? ENEMY_LOADOUTS[foeId][0]! : [], temper: options.temper,
     }];
     this.freeForAll = !!options.freeForAll && specs.length > 1;
-    this.extraTime = -(options.hurry ?? 0) + CROWD.extraTime * (specs.length - 1) + (specs.some((e) => BOSSES.includes(e.id)) ? CROWD.bossTime : 0);
+    this.extraTime = -(options.hurry ?? 0) + CROWD.extraTime * (specs.length - 1) + (specs.some((e) => isBoss(e.id)) ? CROWD.bossTime : 0);
 
     const make = (rig: RigDef, index: number, at: Vec2, fittings: Fitting[], wear: Wear) => {
       const k = this.arena.scale;
@@ -261,13 +269,19 @@ export class Duel {
     const spread: Vec2[][] = [
       [{ x: X, z: 0 }], [{ x: wing, z: -4.2 }, { x: wing, z: 4.2 }], [{ x: wing, z: -4.8 }, { x: X + 1.8, z: 0 }, { x: wing, z: 4.8 }],
     ];
-    const spots = spread[specs.length - 1]!;
+    // A road train starts in one line, cab first.
+    const train = specs[0]!.id === 'roadtrain';
+    const spots = train ? specs.map((_, i) => ({ x: 5.2 + i * 3.3, z: 0 })) : spread[specs.length - 1]!;
     this.robots = [
       make(fitRig(playerRig, gear), 0, { x: -X, z: 0 }, gear, options.wear ? 'own' : 'none'),
       ...specs.map((e, i) => make({
-        ...RIGS[e.id], hp: e.hp, name: `${e.stolen ? 'Rival ' : e.temper ? `${TEMPERS[e.temper].name} ` : ''}${RIGS[e.id].name}`, spikes: RIGS[e.id].spikes || e.parts.some((f) => f.part === 'spikes'),
+        ...RIGS[e.id], ...(e.like && { half: RIGS[e.like].half }), hp: e.hp, name: `${e.stolen ? 'Rival ' : e.temper ? `${TEMPERS[e.temper].name} ` : ''}${RIGS[e.id].name}`, spikes: RIGS[e.id].spikes || e.parts.some((f) => f.part === 'spikes'),
       }, i + 1, spots[i]!, e.parts, 'loot')),
     ];
+    if (train) {
+      this.robots.forEach((r, i) => { if (i > 1 && r.rig.id === 'trailer') r.tow = this.robots[i - 1]!; });
+      this.physics.hitch(this.robots.slice(1).map((r) => r.hull));
+    }
     if (this.tune.tough) for (const p of this.player.parts) if (p.part === this.own) p.durability = p.full *= TUNE.tougher;
     this.built = this.robots[0]!.rig;
     this.drivers = this.robots.map((r, i) => {
@@ -278,6 +292,13 @@ export class Duel {
       r.mind.habit = spec.habit ?? 0;
       if (i === 1 && options.enemy) return options.enemy;
       r.stolen = spec.stolen ?? [];
+      if (r.rig.id === 'champion') {
+        r.like = spec.like ?? playerRig;
+        // Its weapons are yours, in your colours and as strong as anything stolen.
+        r.stolen = r.parts.map((p) => p.mount);
+        return new MindAI(r.actions.reduce<Controller>((c, a, slot) => (a.part && USE[a.part.part]
+          ? new ThiefAI(c, slot, { first: CHAMPION_AI.first + slot * 1.7, rest: CHAMPION_AI.rest }) : c), makeController(r)));
+      }
       const own = ENEMY_LOADOUTS[r.rig.id as EnemyId][0]!.map((f) => f.part);
       const slot = r.actions.findIndex((a) => a.part && r.stolen.includes(a.part.mount) && !own.includes(a.part.part));
       return new MindAI(slot < 0 ? makeController(r) : new ThiefAI(makeController(r), slot));
@@ -396,6 +417,14 @@ export class Duel {
     // Contact speed is sampled here, before the solver removes it.
     const before: Vec2[] = this.robots.map(() => ({ x: 0, z: 0 }));
     for (const r of playing) {
+      if (r.tow) {
+        const lead = r.tow;
+        const v = before[lead.index]!;
+        const to = follow(r, { x: lead.pos.x + v.x * dt, z: lead.pos.z + v.z * dt, heading: lead.heading, half: lead.rig.half.z }, dt);
+        r.hull.setVelocity(to.vx, to.vz, to.omega);
+        before[r.index] = { x: to.vx, z: to.vz };
+        continue;
+      }
       const v = stepDrive({ ...r, vx: r.vel.x, vz: r.vel.z, boosting: r.boosting, slip: r.slip }, commands[r.index]!, r.rig, dt);
       r.slip = this.icy(r.pos);
       const belt = this.arena.belts.find((b) => inRect(b, r.pos.x, r.pos.z));
@@ -418,6 +447,7 @@ export class Duel {
     if (live) this.stepMods(playing, dt);
     this.stepProjectiles(live, dt);
     this.stepMines(live, dt);
+    this.stepDrops(live, dt);
     this.stepBarrels(playing, before, live, dt);
     if (live) this.stepSwitches(playing);
     if (live) this.stepZones(playing);
@@ -622,6 +652,7 @@ export class Duel {
   }
 
   private resolveHullContact(a: Robot, b: Robot, before: Vec2[], live: boolean, dt: number): void {
+    if ((a.tow || b.tow) && a.team === b.team) return;
     const key = a.index * 8 + b.index;
     let pair = this.pairs.get(key);
     if (!pair) this.pairs.set(key, (pair = { armed: true, cooldown: 0 }));
@@ -750,6 +781,8 @@ export class Duel {
       if (piston) piston.cooldown = Math.max(0, piston.cooldown - SHOVE.cooldown / 2);
       this.events.push({ type: 'mod', mod: 'rebound', at: c.point });
     }
+    // A wagon cutting a corner scrapes along. The cab takes the knocks.
+    if (r.tow) return;
     const rule = this.arena.spikedWalls ? SPIKED_WALL : WALL;
     if (speed <= rule.minSpeed) return;
     r.lastImpactAt = this.time;
@@ -1109,7 +1142,7 @@ export class Duel {
     const pos = spots[0]!;
     const own = this.mines.filter((m) => m.owner === r.index);
     // The oldest makes way, so the floor never fills up.
-    const most = r.index !== 0 ? MINE.enemyMax : cluster ? TUNE.clusterMax : MINE.max;
+    const most = r.index !== 0 ? (r.tow ? TRAILER_AI.mines : MINE.enemyMax) : cluster ? TUNE.clusterMax : MINE.max;
     for (const m of own.splice(0, Math.max(0, own.length + spots.length - most))) this.mines.splice(this.mines.indexOf(m), 1);
     const lure = r.index === 0 && this.mods.has('decoy');
     // Only the newest one calls.
@@ -1117,6 +1150,54 @@ export class Duel {
     for (const at of spots) this.mines.push({ id: this.nextProjectile++, owner: r.index, pos: at, age: 0, beacon: lure && at === pos ? MOD_RULES.decoyTime : 0 });
     if (lure) this.events.push({ type: 'mod', mod: 'decoy', at: pos });
     this.events.push({ type: 'mine', at: pos });
+  }
+
+  /** Leave a mine right here, without the boost it usually takes. */
+  layMine(r: Robot): void { this.dropMine(r); }
+
+  /** Let something go over a spot on the floor. Whoever calls this decides where. */
+  drop(by: Robot, kind: Drop['kind'], at: Vec2, warn: number, radius = kind === 'magnet' ? CRANE_AI.underMagnet : CRANE_AI.radius): void {
+    this.drops.push({ id: this.nextProjectile++, by: by.index, kind, pos: { x: at.x, z: at.z }, age: 0, warn, radius, down: false });
+    this.events.push({ type: 'hoisted', at: { x: at.x, z: at.z }, kind });
+  }
+
+  private stepDrops(live: boolean, dt: number): void {
+    for (const d of [...this.drops]) {
+      const was = d.age;
+      d.age += dt;
+      const by = this.robots[d.by]!;
+      if (!live) continue;
+      if (d.age >= d.warn && was < d.warn) {
+        d.down = true;
+        this.events.push({ type: 'crash', at: d.pos, kind: d.kind });
+        // The magnet lets the next one down on itself.
+        if (d.kind === 'magnet') this.drop(by, 'wreck', d.pos, CRANE_AI.pull, d.radius);
+        else this.crash(d, by);
+      }
+      if (d.kind !== 'magnet' || !d.down) continue;
+      for (const foe of this.hostiles(by)) {
+        if (foe.boosting || !this.clear(d.pos, foe.pos)) continue;
+        const speed = CRANE_AI.pullSpeed * clamp(Math.sqrt(10 / foe.rig.mass), 0.75, 1.05);
+        this.pullToward(foe, d.pos, { range: CRANE_AI.pullRange, gap: 0.5, speed, accel: CRANE_AI.accel }, dt);
+      }
+    }
+    this.drops = this.drops.filter((d) => d.age < d.warn + (d.kind === 'magnet' ? CRANE_AI.pull : 0.9));
+  }
+
+  private crash(d: Drop, by: Robot): void {
+    for (const foe of this.hostiles(by)) {
+      if (footprintGap(d.pos, foe.pos, foe.heading, foe.rig.half) > d.radius) continue;
+      const l = Math.hypot(foe.pos.x - d.pos.x, foe.pos.z - d.pos.z);
+      const dir = l > 0.05 ? { x: (foe.pos.x - d.pos.x) / l, z: (foe.pos.z - d.pos.z) / l } : forward(foe.heading);
+      this.damage(foe, by.index, 'wreck', CRANE_AI.damage, { ...d.pos }, dir, 0);
+      this.pushRobot(foe, dir, CRANE_AI.push * clamp(10 / foe.rig.mass, 0.6, 1.3));
+      foe.boostLeft = 0;
+      foe.stagger = Math.max(foe.stagger, CRANE_AI.stagger);
+      foe.lastImpactAt = this.time;
+    }
+    this.barrels.forEach((b, i) => {
+      if (!b.gone && Math.hypot(b.x - d.pos.x, b.z - d.pos.z) < d.radius) this.light(i, by.index);
+    });
   }
 
   private stepMines(live: boolean, dt: number): void {
@@ -1268,6 +1349,8 @@ export class Duel {
       const saw = sawAt(t, this.time);
       const rules = trackRules(t);
       for (const r of playing) {
+        // Too heavy and too long to be thrown about, or the train would take itself apart.
+        if (r.tow || r.rig.id === 'roadtrain') continue;
         if (r.dead || r.sawn > 0 || footprintGap(saw, r.pos, r.heading, r.rig.half) > rules.radius) continue;
         r.sawn = rules.cooldown;
         // Thrown to the side it stands on, and carried a little the way the saw runs.
@@ -1553,7 +1636,7 @@ export class Duel {
   /** The player's own gear takes the hit along with the hull. Returns the part that was struck squarely. */
   private wearDown(me: Robot, side: HitSide, weapon: WeaponId, amount: number): RobotPart | null {
     const roof = me.partAt('roof');
-    if (weapon === 'press') {
+    if (weapon === 'press' || weapon === 'wreck') {
       if (roof) roof.durability -= amount;
       return roof;
     }
@@ -1568,6 +1651,14 @@ export class Duel {
   private checkFinish(): void {
     const me = this.player;
     const others = this.robots.slice(1);
+    for (const r of others) {
+      if (!r.tow) continue;
+      // Lose the wagon in front and it hooks on to the next one up. Lose the cab and the lot is scrap.
+      while (r.tow.out && r.tow.tow) r.tow = r.tow.tow;
+      let cab = r.tow;
+      while (cab.tow) cab = cab.tow;
+      if (cab.dead) r.hp = 0;
+    }
     const fallen = this.robots.filter((r) => r.dead && !r.fallen);
     const left = others.some((r) => !r.dead);
     if (me.dead || !left) {

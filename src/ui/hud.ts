@@ -12,7 +12,7 @@ export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.g
 
 export const WEAPON_NAMES: Record<WeaponId, string> = {
   blade: 'Blade', spikes: 'Front spikes', saw: 'Saw', cannon: 'Cannon', piston: 'Shove piston', mine: 'Mine', arc: 'Electric arc', body: 'Body check', wall: 'Wall crash', zone: 'Closing ring',
-  drum: 'Crushing drum', rebound: 'Rebound', press: 'Press', fire: 'Fire vent', barrel: 'Barrel blast', flame: 'Flame jet', flail: 'Flail', oil: 'Burning oil', track: 'Floor saw', load: 'Swinging container',
+  drum: 'Crushing drum', rebound: 'Rebound', press: 'Press', fire: 'Fire vent', barrel: 'Barrel blast', flame: 'Flame jet', flail: 'Flail', oil: 'Burning oil', track: 'Floor saw', load: 'Swinging container', wreck: 'Falling wreck',
 };
 
 const ICONS: Record<string, string> = {
@@ -38,6 +38,7 @@ const INTENTS: Record<Intent, [text: string, cls: string]> = {
   flee: ['Getting away', ''], wait: ['Waiting for your boost', ''], doubt: ['Hesitating, hit it!', 'open'], guard: ['Covering itself', ''],
   gloat: ['Showing off, hit it!', 'open'], flank: ['Flanking you', ''], overrun: ['Overshot, chase it!', 'open'],
   spinwarn: ['Spinning up, back off!', 'warn'], whirl: ['Lead it into a wall!', 'danger'], mend: ['Repairing its partner', 'warn'],
+  lift: ['Dropping wrecks, move!', 'warn'], lure: ['Magnet coming down, boost!', 'warn'],
   intake: ['Intake starting, get out!', 'warn'], suck: ['Pulling you in, boost!', 'danger'],
 };
 
@@ -236,7 +237,7 @@ export class Hud {
     // A scrape right after a big hit must not hide what really hurt.
     if (h.target === 0 && (h.damage >= this.noteDamage || this.noteLeft < 0.9)) {
       this.noteDamage = h.damage;
-      const where = ['zone', 'press', 'fire', 'barrel', 'oil', 'track', 'load'].includes(h.weapon) ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
+      const where = ['zone', 'press', 'fire', 'barrel', 'oil', 'track', 'load', 'wreck'].includes(h.weapon) ? '' : h.side === 'front' ? ', head-on' : h.side === 'rear' ? ', from behind' : `, on your ${h.side}`;
       $('me-note').textContent = `−${Math.round(h.damage)} ${WEAPON_NAMES[h.weapon]}${where}`;
       this.noteLeft = 1.8;
     }

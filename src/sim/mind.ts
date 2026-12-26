@@ -1,5 +1,5 @@
 import { MIND, PLAIN_TEMPER, TEMPERS, type Temper, type TemperRules } from '../config/tempers';
-import { BOSSES, SIM, type EnemyId } from '../config/tuning';
+import { SIM, isBoss } from '../config/tuning';
 import { DEG, clamp, forward, headingOf, wrapAngle, type Vec2 } from './math';
 import { bearingTo, breakAway, driveTo, turnSlowly, type Controller, type Target } from './ai';
 import { idleCommand, type Command } from './drive';
@@ -96,7 +96,7 @@ export class Mind {
 
   /** Returns the new mood on the step it changes. */
   feel(self: Robot): Mood | null {
-    if (this.mood !== 'steady' || BOSSES.includes(self.rig.id as EnemyId)) return null;
+    if (this.mood !== 'steady' || isBoss(self.rig.id)) return null;
     const main = self.parts[0];
     if (self.hp / self.rig.hp >= MIND.hurtAt && (!main || main.intact)) return null;
     this.mood = this.base.hurt;

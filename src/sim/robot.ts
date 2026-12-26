@@ -1,17 +1,17 @@
 import { PARTS, PART_RULES, actionsOf, isOutside, ownDurability, type Fitting, type Mount, type PartId } from '../config/parts';
-import { CANNON, type PrimaryKind, type RigDef } from '../config/tuning';
+import { CANNON, type PlayerRigId, type PrimaryKind, type RigDef } from '../config/tuning';
 import type { Vec2 } from './math';
 import type { Mind } from './mind';
 import type { HullBody } from './physics';
 
 export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
   | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck'
-  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn' | 'flee'
+  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn' | 'flee' | 'lift' | 'lure'
   | 'wait' | 'doubt' | 'guard' | 'gloat' | 'flank' | 'overrun';
 
 /** Attacks in progress. Team mates wait their turn, and nothing steers mid-attack. */
 export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([
-  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl', 'swingwarn', 'pullwarn',
+  'telegraph', 'locked', 'charge', 'spinup', 'press', 'aim', 'aimlock', 'fire', 'windup', 'shove', 'intake', 'suck', 'ignite', 'burn', 'spinwarn', 'whirl', 'swingwarn', 'pullwarn', 'lift', 'lure',
 ]);
 
 export interface RobotPart extends Fitting {
@@ -129,6 +129,11 @@ export class Robot {
   whirl: { on: boolean; radius: number; damage: number } | null = null;
   /** When the whirl may next hit each robot. */
   whirlNext: number[] = [];
+
+  /** What it is hitched to. */
+  tow: Robot | null = null;
+  /** The last boss is built like the player's own rig. */
+  like: PlayerRigId | null = null;
 
   /** Mounts carrying something taken from the player in an earlier run. */
   stolen: readonly Mount[] = [];

@@ -2,6 +2,7 @@ import { MODS } from '../config/mods';
 import { PART_IDS } from '../config/parts';
 import { PARTS } from '../config/parts';
 import { stolenParts, type Rival } from '../run/rival';
+import { CHAPTERS, chapterOf, stepOf } from '../config/chapters';
 import { LEVELS } from '../config/levels';
 import { PLAYER_RIGS, RIGS, SECRET_RIG, type PlayerRigId } from '../config/tuning';
 import type { RunState } from '../run/run';
@@ -71,18 +72,20 @@ export function fillMenu(saved: RunState | null, record: Best, lasting: boolean,
   $('level').hidden = record.level < 1;
   $('level').innerHTML = `${LEVELS[level]!.name}, tap to change<small>${LEVELS[level]!.rule}</small>`;
   $('tagline').textContent = !lasting ? 'This browser blocks saving. Keep the page open.' : record.best ? `Best: ${scoreLine(record.best)}. Parts found: ${record.discovered.length}/${PART_IDS.length}`
-    : 'Six fights to the boss, on one hull.';
-  $('fight').innerHTML = saved ? `Continue run<small>${RIGS[saved.rig].name}, ${saved.level ? `level ${saved.level + 1}, ` : ''}fight ${saved.fight}</small>` : 'Start run';
+    : `${CHAPTERS.length} chapters of six fights, on one hull.`;
+  $('fight').innerHTML = saved ? `Continue run<small>${RIGS[saved.rig].name}, ${saved.level ? `level ${saved.level + 1}, ` : ''}${chapterOf(saved.fight) === null ? '' : `${CHAPTERS[chapterOf(saved.fight)!]!.name.replace('The ', '')}, `}fight ${chapterOf(saved.fight) === null ? saved.fight : stepOf(saved.fight)}</small>` : 'Start run';
   $('new-run').hidden = !saved;
   $('new-run').textContent = 'New run';
 }
 
 /** The boss is down. Stop here, or see how far it goes. */
 export function fillCrown(s: RunState, best: boolean, opened: number | null): void {
-  $('crown-open').hidden = opened === null;
+  const done = chapterOf(s.fight)!;
+  const next = CHAPTERS[done + 1];
+  $('crown-open').hidden = opened === null || done > 0;
   if (opened !== null) $('crown-open').textContent = `${opened === 1 ? 'Magpie unlocked. ' : ''}${LEVELS[opened]!.name} unlocked: ${LEVELS[opened]!.rule[0]!.toLowerCase()}${LEVELS[opened]!.rule.slice(1)}`;
   $('crown-title').textContent = `${RIGS[s.options[s.picked]!.foes[0]!.id].name} down`;
-  $('crown-line').textContent = `${best ? 'Your best run yet. ' : ''}Stop now with this result, or fight on for a higher score with everything you have built.`;
+  $('crown-line').textContent = `${best ? 'Your best run yet. ' : ''}${CHAPTERS[done]!.cleared} ${next ? `Next: ${next.name}. ${next.intro}` : 'You have beaten the whole road. What follows never ends.'}`;
   $('crown-figures').innerHTML = figure('Fights won', String(s.wins)) + figure('Elites', String(s.elites)) + figure('Fighting time', clock(s.time));
 }
 
@@ -130,7 +133,7 @@ export function fillResult(r: DuelResult | null, duel: Duel | null, run: { state
     const loser = r.winner === 0 ? `the ${duel.robots[last.target]!.rig.name}` : 'you';
     const killer = last.source === null ? '' : last.source === 0 ? 'your' : `the ${duel.robots[last.source]!.rig.name}'s`;
     if (last.weapon === 'zone') why = `The closing ring finished ${loser} off.`;
-    else if (last.weapon === 'press' || last.weapon === 'fire' || last.weapon === 'barrel' || last.weapon === 'track' || last.weapon === 'load') why = `A ${weapon} finished ${loser} off for ${amount}.`;
+    else if (last.weapon === 'press' || last.weapon === 'fire' || last.weapon === 'barrel' || last.weapon === 'track' || last.weapon === 'load' || last.weapon === 'wreck') why = `A ${weapon} finished ${loser} off for ${amount}.`;
     else if (last.weapon === 'wall') why = `${loser[0]!.toUpperCase()}${loser.slice(1)} hit the wall for the last ${amount} damage.`;
     else why = `Final hit: ${killer} ${weapon}, ${side}, for ${amount}.`;
   } else why = '';

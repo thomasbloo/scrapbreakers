@@ -55,6 +55,7 @@ function sound(s: RunState): boolean {
     && (s.level === undefined || (Number.isInteger(s.level) && s.level >= 0 && s.level <= TOP_LEVEL))
     && (!s.rival || soundRival(s.rival)) && (!s.rematch || soundRival(s.rematch))
     && (s.tune === undefined || soundTune(s.tune, s.rig))
+    && (s.used === undefined || Object.entries(s.used).every(([p, n]) => isPart(p) && Number.isFinite(n)))
     && (s.trail === undefined || Array.isArray(s.trail))
     && (s.phase !== 'shop' || (!!s.shop && s.shop.parts.every((p) => p === null || isPart(p))));
 }

@@ -1,7 +1,7 @@
 import { ENEMY_LOADOUTS, PARTS, isOutside, type Fitting, type Mount, type PartId } from '../config/parts';
 import { RUN } from '../config/run';
 import { MIND, type Temper } from '../config/tempers';
-import { BOSSES, type EnemyId } from '../config/tuning';
+import { FIRST_BOSSES, isBoss, type EnemyId } from '../config/tuning';
 import type { WeaponId } from '../sim/duel';
 
 /** Whoever ended your last run, with what it took off your wreck. */
@@ -22,8 +22,9 @@ const active = (part: PartId): boolean => !!PARTS[part].action;
 
 /** Build the grudge from the wreck. Null if nothing of yours would fit on it. */
 export function makeRival(id: EnemyId, gear: readonly Fitting[], last: Rival | null, habit = 0): Rival | null {
-  if (id === 'welder' || id === 'courier') return null;
-  const boss = BOSSES.includes(id);
+  // The later bosses are far down the road. A grudge against one would never be settled.
+  if (id === 'welder' || id === 'courier' || (isBoss(id) && !FIRST_BOSSES.includes(id))) return null;
+  const boss = isBoss(id);
   // A boss keeps all it needs. Anyone else trades its second part for one of yours.
   let parts = boss ? [...ENEMY_LOADOUTS[id][0]!] : ENEMY_LOADOUTS[id][0]!.slice(0, 1);
   const stolen: Mount[] = [];
@@ -55,12 +56,12 @@ const LEARNED: Record<Temper, string> = {
 };
 const HOW: Partial<Record<WeaponId, string>> = {
   blade: 'your blade', spikes: 'your spikes', saw: 'your saw', cannon: 'your cannon', piston: 'your piston', mine: 'your mines', arc: 'your arc coil', flame: 'your flame jet', flail: 'your flail',
-  body: 'plain ramming', wall: 'the wall', press: 'a press', fire: 'a fire vent', barrel: 'a barrel', oil: 'burning oil', track: 'a floor saw',
+  body: 'plain ramming', wall: 'the wall', press: 'a press', fire: 'a fire vent', barrel: 'a barrel', oil: 'burning oil', track: 'a floor saw', load: 'a swinging container',
 };
 export const rematchNote = (r: Rival): string => `It remembers ${HOW[r.scar!] ?? 'losing'}. ${LEARNED[lesson(r.scar!)]}${Math.abs(r.habit ?? 0) >= MIND.sure ? ' It knows your dodge, too.' : ''}`;
 
 /** Where on the road it waits: in the boss's place, or on the hard way at the first fork with elites. */
-export const rivalFight = (r: Rival): number => (BOSSES.includes(r.id) ? RUN.boss : r.scar ? RUN.rematchFight : RUN.rivalFight);
+export const rivalFight = (r: Rival): number => (isBoss(r.id) ? RUN.boss : r.scar ? RUN.rematchFight : RUN.rivalFight);
 
 export const stolenParts = (f: { parts: Fitting[]; stolen?: Mount[] }): PartId[] =>
   f.parts.filter((p) => f.stolen?.includes(p.mount)).map((p) => p.part);

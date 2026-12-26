@@ -2,7 +2,8 @@ import { ARENAS } from '../config/arenas';
 import { MODS, MOD_RULES, type ModId } from '../config/mods';
 import { INTRO, PARTS, isOutside, type Fitting, type Mount } from '../config/parts';
 import { RUN } from '../config/run';
-import { GOALS } from '../config/tuning';
+import { CHAPTERS, chapterOf, fightName } from '../config/chapters';
+import { GOALS, isBoss } from '../config/tuning';
 import { TUNINGS, priceOf, stepsFor, improve, type StepId, type Tune } from '../config/upgrades';
 import { encounterName, gearOf, type Encounter } from '../run/encounters';
 import type { Plan } from '../run/garage';
@@ -88,8 +89,10 @@ export class StopScreen {
   private route(r: Run): void {
     const { options, fight, picked } = r.state;
     const forks = options.length > 1;
-    $('stop-title').textContent = fight === RUN.boss ? 'Boss fight' : `Fight ${fight}${fight <= RUN.boss ? ` of ${RUN.boss}` : ''}`;
-    $('stop-sub').textContent = forks ? 'Pick your next fight.' : fight === RUN.boss ? 'This is what you built it for.' : 'Only one way on.';
+    const chapter = chapterOf(fight);
+    const place = chapter === null ? 'Endless circuit' : CHAPTERS[chapter]!.name;
+    $('stop-title').textContent = fightName(fight);
+    $('stop-sub').textContent = `${place}. ${forks ? 'Pick your next fight.' : options[0]!.tier === 'boss' ? 'This is what you built it for.' : 'Only one way on.'}`;
     options.forEach((e, i) => {
       this.card(String(i), encounterName(e), [TIER[e.tier], e.foes[0]!.scar ? 'Last round' : e.foes[0]!.stolen ? 'Settle it' : '', e.foes.length === 1 && !e.foes[0]!.stolen && e.foes[0]!.temper ? TEMPERS[e.foes[0]!.temper].name : '', e.freeForAll ? 'Three-way' : '', e.goal ? `${GOALS[e.goal].time} seconds` : ''].filter(Boolean).join(', '),
         this.briefing(e), i === picked, () => {
@@ -106,7 +109,8 @@ export class StopScreen {
       : e.goal === 'heist' ? `${INTRO.courier} If it gets away, you drive on with nothing.`
       : e.freeForAll ? 'They fight each other as well as you.'
       : e.foes.some((f) => f.id === 'welder') ? INTRO.welder
-      : e.foes.length === 1 ? `${INTRO[e.foes[0]!.id]}${temper ? ` ${TEMPERS[temper].name}: ${lower(TEMPERS[temper].note)}` : ''}`
+      : e.foes[0]!.id === 'roadtrain' ? INTRO.roadtrain
+      : e.foes.length === 1 || isBoss(e.foes[0]!.id) ? `${INTRO[e.foes[0]!.id]}${temper ? ` ${TEMPERS[temper].name}: ${lower(TEMPERS[temper].note)}` : ''}`
       : fight >= RUN.pairsFrom ? 'They work together, two attacking at once.' : 'They work together, but attack one at a time while the other comes round your side.';
     $('stop-go').textContent = 'Fight';
     this.hooks.show(r.loadout.fittings, null);

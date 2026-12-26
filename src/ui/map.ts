@@ -1,4 +1,4 @@
-import { RUN } from '../config/run';
+import { CHAPTERS, LAST, LENGTH, chapterOf, shopAfter, stepOf } from '../config/chapters';
 import { encountersFor, type Encounter } from '../run/encounters';
 import { rivalsOf, type RunState } from '../run/run';
 
@@ -7,8 +7,6 @@ const STEP = 47;
 const TOP = 26;
 const GAP = 34;
 const H = 78;
-
-const shopAfter = (fight: number): boolean => RUN.shops.includes(fight) || (fight > RUN.boss && fight % RUN.shopEvery === 0);
 
 /** One pip per opponent, a spiked frame for elites, a skull for bosses. */
 function stop(e: Encounter, x: number, y: number, cls: string): string {
@@ -29,7 +27,8 @@ function stop(e: Encounter, x: number, y: number, cls: string): string {
  * the boss is. What lies ahead is already fixed by the seed, so it can all be shown.
  */
 export function drawMap(s: RunState): string {
-  const from = s.fight <= RUN.boss ? 1 : s.fight - 2;
+  const chapter = chapterOf(s.fight);
+  const from = chapter !== null ? chapter * LENGTH + 1 : Math.max(LAST + 1, s.fight - 2);
   const columns = Array.from({ length: SHOWN }, (_, i) => {
     const fight = from + i;
     const options = fight === s.fight ? s.options : encountersFor(s.seed, fight, s.level, rivalsOf(s));
@@ -53,8 +52,8 @@ export function drawMap(s: RunState): string {
       const cls = c.fight === s.fight ? (k === s.picked ? 'here' : 'other') : c.fight < s.fight ? (c.taken === k ? 'done' : 'missed') : 'ahead';
       stops += stop(e, c.x, c.y[k]!, cls);
     });
-    stops += `<text x="${c.x}" y="${H - 3}" class="${c.fight === s.fight ? 'now' : ''}">${c.fight}</text>`;
+    stops += `<text x="${c.x}" y="${H - 3}" class="${c.fight === s.fight ? 'now' : ''}">${chapter === null ? c.fight : stepOf(c.fight)}</text>`;
   });
   const w = 44 + (SHOWN - 1) * STEP;
-  return `<svg viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" role="img" aria-label="Route: fight ${s.fight}, ${s.fight <= RUN.boss ? `boss at ${RUN.boss}` : 'endless circuit'}">${roads}${shops}${stops}</svg>`;
+  return `<svg viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" role="img" aria-label="Route: ${chapter === null ? `fight ${s.fight}, endless circuit` : `${CHAPTERS[chapter]!.name}, fight ${stepOf(s.fight)} of ${LENGTH}`}">${roads}${shops}${stops}</svg>`;
 }

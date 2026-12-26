@@ -3,7 +3,7 @@ import { BARREL } from '../config/arenas';
 import { MOD_RULES } from '../config/mods';
 import { RUN } from '../config/run';
 import { ENEMY_LOADOUTS, STOCK, type EnemyId, type Fitting, type Mount, type PartId } from '../config/parts';
-import { ARENA, BLADE, BOSSES, CANNON, FLAME, MAGNET, MINE, SHOVE, type PlayerRigId } from '../config/tuning';
+import { ARENA, BLADE, CANNON, FLAME, MAGNET, MINE, SHOVE, isBoss, type PlayerRigId } from '../config/tuning';
 import { TUNE, UNTUNED, type Tune } from '../config/upgrades';
 import { CAMERA_PITCH } from '../input/commander';
 import { Duel, type SimEvent } from '../sim/duel';
@@ -12,6 +12,7 @@ import { MOUNT_YAW } from '../sim/physics';
 import type { Robot, RobotPart } from '../sim/robot';
 import { insideMargin } from '../sim/rules';
 import { buildArena, type Arena } from './arena';
+import { Drops } from './drops';
 import { Effects } from './effects';
 import { ARM, FLAIL_REACH, PAINT, buildRobot, type PartModel, type RobotModel } from './models';
 import { TyreMarks } from './marks';
@@ -82,6 +83,7 @@ export class View {
     chevrons: buildChevrons(), saw: buildSawFan(), aim: buildAimLine(true), shove: buildShoveFan(), flame: buildFlameFan(), whirl: buildWhirlRing(), slash: buildSlashFan(),
   }));
   private cone = buildCone();
+  private drops = new Drops();
   private beaconPulse = 0;
   /** Two of each, one per action button. */
   private aimLines = [buildAimLine(), buildAimLine()];
@@ -124,7 +126,7 @@ export class View {
     this.scene.add(rim);
 
     this.arena = buildArena();
-    this.scene.add(this.arena.group, this.effects.group, this.marks.mesh,
+    this.scene.add(this.arena.group, this.effects.group, this.marks.mesh, this.drops.group,
       ...this.overlays().map((o) => o.mesh));
     this.showcaseShadow = this.makeBlob(3.4, 3.8);
     this.scene.add(this.showcaseShadow);
@@ -214,6 +216,7 @@ export class View {
     this.setLayout(null);
     this.setMood('day');
     this.effects.clear();
+    this.drops.clear();
     this.showcase = buildRobot(id, fittings, STOCK[id].map((f) => f.part), [], this.tune);
     this.showcase.root.rotation.y = yaw;
     this.scene.add(this.showcase.root);
@@ -233,6 +236,7 @@ export class View {
     this.dropActors();
     this.showcaseShadow.visible = false;
     this.effects.clear();
+    this.drops.clear();
     this.hurtLife = 0;
     this.shake = 0;
     this.rush = 0;
@@ -247,7 +251,7 @@ export class View {
     this.actors = duel.robots.map((r) => {
       // The single duel has no breakable parts, but its enemy should look the same.
       const gear = r.index > 0 && !r.parts.length ? ENEMY_LOADOUTS[r.rig.id as EnemyId][0]! : r.fittings;
-      const model = buildRobot(r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : [], r.stolen, r.index === 0 ? duel.tune : UNTUNED);
+      const model = buildRobot(r.like ?? r.rig.id, gear, r.index === 0 ? STOCK[r.rig.id as PlayerRigId].map((f) => f.part) : [], r.stolen, r.index === 0 ? duel.tune : UNTUNED, !!r.like);
       const shadow = this.makeBlob(r.rig.half.x * 2 + 1.3, r.rig.half.z * 2 + 1.3);
       const marker = r.index > 0 ? enemyMarker(crowded) : playerMarker();
       this.scene.add(model.root, shadow, marker);
@@ -323,6 +327,13 @@ export class View {
         }
         case 'pull':
           fx.ring(duel.robots[e.robot]!.pos, MAGNET.range, 0.45, 0x5fb4ff);
+          break;
+        case 'crash':
+          fx.ring(e.at, e.kind === 'magnet' ? 5 : 3, 0.35, e.kind === 'magnet' ? 0x5fb4ff : 0xffc27a);
+          if (e.kind === 'magnet') break;
+          fx.scrap(e.at, [PAINT.steel, 0x7a3b2c, PAINT.soot], 6);
+          for (let i = 0; i < 6; i++) fx.dust(e.at, forward((i / 6) * Math.PI * 2), 3);
+          bump(0.45);
           break;
         case 'blast':
           fx.ring(e.at, 3.2, 0.32, 0xffa040);
@@ -451,6 +462,7 @@ export class View {
     this.effects.setShots(duel.projectiles.map((p) => ({
       x: lerp(p.prev.x, p.pos.x, alpha), z: lerp(p.prev.z, p.pos.z, alpha), heading: headingOf(p.dir.x, p.dir.z), size: p.through ? 1.7 : p.power < 0.6 ? 0.55 : p.aimed ? 1 : 0.6,
     })));
+    this.drops.update(duel.drops, this.clock);
     this.effects.setMines(duel.mines.map((m) => ({ x: m.pos.x, z: m.pos.z, mine: m.owner === 0, armed: m.age >= MINE.arm, age: m.age })), this.clock);
     this.beaconPulse -= dt;
     const beacon = duel.mines.find((m) => (m.beacon ?? 0) > 0);
@@ -858,7 +870,7 @@ export class View {
   private moveCamera(duel: Duel, shown: Placed[], dt: number): void {
     const me = shown[0]!;
     const foe = shown[duel.foe.index]!;
-    const distance = duel.robots.length > 2 || BOSSES.includes(duel.foe.rig.id as EnemyId) ? GROUP_DISTANCE : FIGHT_DISTANCE;
+    const distance = duel.robots.length > 2 || isBoss(duel.foe.rig.id) ? GROUP_DISTANCE : FIGHT_DISTANCE;
     const intro = duel.phase === 'countdown' && duel.countdown > 0.9;
     const gap = Math.hypot(foe.x - me.x, foe.z - me.z);
     const near = clamp(1.25 - gap / 12, 0, 1);
