@@ -1,6 +1,6 @@
 import { TRACK, inRect, sawAt } from '../config/arenas';
 import {
-  BOSS_CHASE, BRUISER_AI as BR, CANNON, CYCLONE_AI as CY, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW, TORCH_AI as TO, WELDER_AI as WE,
+  BOSS_CHASE, BRUISER_AI as BR, COURIER_AI as CO, CANNON, CYCLONE_AI as CY, HARVESTER_AI as HV, MARKSMAN_AI as MM, RAMMER_AI as AI, SIDEWINDER_AI as SW, TORCH_AI as TO, WELDER_AI as WE,
 } from '../config/tuning';
 import { idleCommand, type Command } from './drive';
 import type { Duel } from './duel';
@@ -24,6 +24,7 @@ export function makeController(self: Robot): Controller {
     case 'bulwark': return new BruiserAI(BR.heavyWindup, BR.heavyWhiff);
     case 'torch': return new TorchAI();
     case 'welder': return new WelderAI();
+    case 'courier': return new CourierAI();
     case 'harvester': return new HarvesterAI();
     case 'cyclone': return new CycloneAI();
     default: return new RammerAI();
@@ -712,6 +713,41 @@ export class WelderAI implements Controller {
       driveTo(self, goal, cmd, far < 0.8 ? 0.001 : Math.min(1, 0.3 + far / 4), true);
     }
     self.intent = arm.biting ? 'mend' : 'reposition';
+    return cmd;
+  }
+}
+
+/** Never fights. Keeps running to wherever there is most room, and boosts when you get close. */
+export class CourierAI implements Controller {
+  private way = 0;
+  private age = Infinity;
+
+  think(duel: Duel, self: Robot, foe: Target, dt: number): Command {
+    const cmd = idleCommand();
+    self.intent = 'flee';
+    this.age += dt;
+    const near = dist(self.pos, foe.pos);
+    if (this.age > 0.2) {
+      this.age = 0;
+      let best = -Infinity;
+      const was = this.way;
+      for (let i = 0; i < 16; i++) {
+        const way = (i / 16) * Math.PI * 2;
+        const f = forward(way);
+        const to = { x: self.pos.x + f.x * CO.look, z: self.pos.z + f.z * CO.look };
+        const half = { x: self.pos.x + f.x * 1.8, z: self.pos.z + f.z * 1.8 };
+        const ahead = { x: foe.pos.x + foe.vel.x * 0.35, z: foe.pos.z + foe.vel.z * 0.35 };
+        // Room to the walls, distance from the hunter now and on the way, and no needless turning.
+        const score = Math.min(insideMargin(to, duel.zone), 2.2) * 1.5 + Math.min(dist(to, ahead), 9) + Math.min(dist(half, ahead), 4) * 1.3
+          - Math.abs(wrapAngle(way - self.heading)) * 1.1 - Math.abs(wrapAngle(way - was)) * 0.3 - (duel.clear(self.pos, to) ? 0 : 6);
+        if (score > best) [best, this.way] = [score, way];
+      }
+    }
+    const f = forward(this.way);
+    cmd.move = { x: f.x, z: f.z };
+    const n = forward(self.heading);
+    const lane = { x: self.pos.x + n.x * 5, z: self.pos.z + n.z * 5 };
+    if (near < CO.scare && self.boostCooldown <= 0 && self.stagger <= 0 && insideMargin(lane, duel.zone) > 0.5 && duel.clear(self.pos, lane)) cmd.boost = true;
     return cmd;
   }
 }

@@ -40,6 +40,8 @@ export interface FightReport {
   lost?: Fitting[];
   /** Who finished you off. */
   killer?: EnemyId | null;
+  /** The Courier got away: no win, but no wreck either. */
+  escaped?: boolean;
 }
 
 /** Everything about a run, as plain data: this is exactly what gets saved. */
@@ -152,6 +154,11 @@ export class Run {
     const s = this.s;
     if (s.phase !== 'fight') return false;
     const time = s.time + report.time;
+    if (report.escaped) {
+      this.toShop({ time, loadout: { ...this.damaged(s.loadout, report.lost ?? []), hp: Math.max(1, report.hp) } });
+      this.history = [];
+      return true;
+    }
     if (!report.won) return this.set({ phase: 'lost', time, loadout: { ...s.loadout, hp: Math.max(0, report.hp) } }, 'final');
     const { tier } = this.encounter;
     const loadout: Loadout = {

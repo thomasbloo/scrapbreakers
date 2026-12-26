@@ -15,6 +15,8 @@ function stop(e: Encounter, x: number, y: number, cls: string): string {
   if (e.tier === 'boss') {
     return `<g class="${cls} boss" transform="translate(${x} ${y})"><circle r="15"/><path d="M-7-3a7 7 0 0 1 14 0c0 3-1.5 4-2.5 5v4h-9V2C-6 1-7 0-7-3z"/><circle class="eye" cx="-2.8" cy="-2.5" r="1.9"/><circle class="eye" cx="2.8" cy="-2.5" r="1.9"/></g>`;
   }
+  if (e.goal === 'survive') return `<g class="${cls}" transform="translate(${x} ${y})"><circle r="10.5"/><path class="mark" d="M-4-5.5h8L-4 5.5h8z"/></g>`;
+  if (e.goal === 'heist') return `<g class="${cls}" transform="translate(${x} ${y})"><circle r="10.5"/><path class="mark" d="M-5-3 0-5.5 5-3V3L0 5.5-5 3zM-5-3 0-.5 5-3M0-.5V5.5"/></g>`;
   if (e.foes[0]!.stolen) cls += ' rival';
   const n = e.foes.length;
   const pips = e.foes.map((_, i) => `<circle class="pip" cx="${(i - (n - 1) / 2) * 5.5}" r="2.3"/>`).join('');

@@ -32,9 +32,13 @@ export const RUN = {
   maxFoes: 3,
   /** A rival from your last run waits at this fork unless it is a boss. It keeps this many of your parts. */
   rivalFight: 3, rivalParts: 2, rivalHp: 1.1, rivalMinHp: 190,
+  /** Endless: how often the second road is a fight with a clock. */
+  goalChance: 0.35,
+  /** Those you must hold out against are built to outlast the clock. */
+  surviveHp: 1.4,
   /** Opponents come softer than in a single duel: many fights share one hull. */
   hp: {
-    rammer: 180, sidewinder: 155, mauler: 265, marksman: 120, torch: 130, welder: 115, drone: 70, bruiser: 190, bulwark: 220, harvester: 270, cyclone: 260,
+    rammer: 180, sidewinder: 155, mauler: 265, marksman: 120, torch: 130, welder: 115, drone: 70, bruiser: 190, bulwark: 220, harvester: 270, cyclone: 260, courier: 130,
   } as Record<EnemyId, number>,
   /** Each machine in a group is this much of its usual self. Drones are always in groups. */
   groupHp: 0.65,
@@ -46,7 +50,7 @@ export const RUN = {
 
 /** What each machine is worth when endless fights are put together. */
 export const THREAT: Record<EnemyId, number> = {
-  drone: 1, rammer: 2, sidewinder: 2, marksman: 2, torch: 2, welder: 2, bruiser: 3, mauler: 3, bulwark: 4, harvester: 6, cyclone: 6,
+  drone: 1, rammer: 2, sidewinder: 2, marksman: 2, torch: 2, welder: 2, bruiser: 3, mauler: 3, bulwark: 4, harvester: 6, cyclone: 6, courier: 0,
 };
 
 /** Arenas with something in them, for any fight that does not call for its own. */

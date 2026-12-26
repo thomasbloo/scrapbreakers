@@ -33,7 +33,7 @@ describe('difficulty levels', () => {
           expect(top[i]!.foes.slice(0, e.foes.length).map((f) => f.id)).toEqual(e.foes.map((f) => f.id));
           const mounts = top[i]!.foes[0]!.parts.map((p) => p.mount);
           expect(new Set(mounts).size).toBe(mounts.length);
-          if (e.foes.length === 1 && e.tier !== 'boss') expect(mounts.length).toBe(e.foes[0]!.parts.length + 1);
+          if (e.foes.length === 1 && e.tier !== 'boss' && !e.goal) expect(mounts.length).toBe(e.foes[0]!.parts.length + 1);
         });
       }
       const [boss] = encountersFor(seed, RUN.boss, TOP_LEVEL);

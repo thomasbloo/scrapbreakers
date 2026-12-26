@@ -110,12 +110,16 @@ export function fillResult(r: DuelResult | null, duel: Duel | null, run: { state
   const theirs = duel.robots.length > 2 ? 'their' : 'its';
   const card = $('result').querySelector('.card')!;
   card.className = `card ${r.winner === 0 ? 'won' : r.winner === 1 ? 'lost' : 'drew'}`;
-  $('verdict').textContent = run ? 'Wrecked' : r.winner === 0 ? 'You win' : r.winner === 1 ? 'Wrecked' : 'Draw';
+  $('verdict').textContent = run ? 'Wrecked' : r.by === 'escaped' ? 'It got away' : r.winner === 0 ? 'You win' : r.winner === 1 ? 'Wrecked' : 'Draw';
 
   const pct = (i: 0 | 1) => Math.round(r.share[i] * 100);
   let why: string;
   const last = r.finalHit[r.winner === 0 ? 1 : 0];
-  if (r.by === 'decision') {
+  if (r.by === 'escaped') {
+    why = 'The Courier got away with its cargo. Cut its corners instead of chasing its tail.';
+  } else if (r.by === 'endured') {
+    why = 'You were still driving when the clock stopped.';
+  } else if (r.by === 'decision') {
     why = `Time ran out. You had ${pct(0)}% health left, the ${duel.robots.length > 2 ? 'healthiest opponent' : foe} ${pct(1)}%.`;
   } else if (r.winner === null) {
     why = 'Both machines broke in the same instant.';

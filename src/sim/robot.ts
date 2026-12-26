@@ -5,7 +5,7 @@ import type { HullBody } from './physics';
 
 export type Intent = 'idle' | 'approach' | 'lineup' | 'telegraph' | 'locked' | 'charge' | 'recover' | 'reposition'
   | 'circle' | 'spinup' | 'press' | 'aim' | 'aimlock' | 'fire' | 'reload' | 'windup' | 'shove' | 'intake' | 'suck'
-  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn';
+  | 'ignite' | 'burn' | 'spinwarn' | 'whirl' | 'mend' | 'swingwarn' | 'pullwarn' | 'flee';
 
 /** Attacks in progress. Team mates wait their turn, and nothing steers mid-attack. */
 export const COMMITTED: ReadonlySet<Intent> = new Set<Intent>([

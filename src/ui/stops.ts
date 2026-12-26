@@ -2,6 +2,7 @@ import { ARENAS } from '../config/arenas';
 import { MODS, MOD_RULES, type ModId } from '../config/mods';
 import { INTRO, PARTS, isOutside, type Fitting, type Mount } from '../config/parts';
 import { RUN } from '../config/run';
+import { GOALS } from '../config/tuning';
 import { encounterName, gearOf, type Encounter } from '../run/encounters';
 import type { Plan } from '../run/garage';
 import type { Run } from '../run/run';
@@ -85,7 +86,7 @@ export class StopScreen {
     $('stop-title').textContent = fight === RUN.boss ? 'Boss fight' : `Fight ${fight}${fight <= RUN.boss ? ` of ${RUN.boss}` : ''}`;
     $('stop-sub').textContent = forks ? 'Pick your next fight.' : fight === RUN.boss ? 'This is what you built it for.' : 'Only one way on.';
     options.forEach((e, i) => {
-      this.card(String(i), encounterName(e), [TIER[e.tier], e.foes[0]!.stolen ? 'Settle it' : '', e.freeForAll ? 'Three-way' : ''].filter(Boolean).join(', '),
+      this.card(String(i), encounterName(e), [TIER[e.tier], e.foes[0]!.stolen ? 'Settle it' : '', e.freeForAll ? 'Three-way' : '', e.goal ? `${GOALS[e.goal].time} seconds` : ''].filter(Boolean).join(', '),
         this.briefing(e), i === picked, () => {
           r.pick(i);
           this.render();
@@ -94,6 +95,8 @@ export class StopScreen {
     const e = r.encounter;
     const mine = stolenParts(e.foes[0]!).map((p) => PARTS[p].name.toLowerCase());
     $('stop-note').textContent = mine.length ? `It ended your last run and wears your ${mine.join(' and ')}. Win to take ${mine.length > 1 ? 'one' : 'it'} back.`
+      : e.goal === 'survive' ? 'You win if you are still driving when the clock stops. Only what you wreck can be taken.'
+      : e.goal === 'heist' ? `${INTRO.courier} If it gets away, you drive on with nothing.`
       : e.freeForAll ? 'They fight each other as well as you.'
       : e.foes.some((f) => f.id === 'welder') ? INTRO.welder
       : e.foes.length === 1 ? INTRO[e.foes[0]!.id]
@@ -105,7 +108,8 @@ export class StopScreen {
   private briefing(e: Encounter): string[] {
     const a = ARENAS[e.arena];
     const extra = e.tier === 'standard' ? '' : ' and a modifier';
-    return [`Carries ${gearOf(e)}.`, `${a.name}. ${a.hazard}.`, `Pays ${RUN.payout[e.tier]} scrap${extra}.`];
+    const who = e.goal === 'survive' ? `${encounterName({ ...e, goal: undefined })}.` : `Carries ${gearOf(e)}.`;
+    return [who, `${a.name}. ${a.hazard}.`, `Pays ${RUN.payout[e.tier]} scrap${extra}.`];
   }
 
   // Modifiers

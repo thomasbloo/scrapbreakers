@@ -1,5 +1,5 @@
 import {
-  THIEF,
+  GOALS, THIEF, type Goal,
   ARENA, BLADE, BODY, BOOST_BUFFER, BOSSES, FLAIL, FLAME, REPAIR, TORCH_AI, CANNON, COIL, CONTACT, CROWD, DRUM, HARVESTER_AI, MAGNET, MARKSMAN_AI, MATCH, MINE, PRESS_BUFFER, RIGS, SHOVE, SIM, SPIKES, WALL,
   type PlayerRigId, type RigDef,
 } from '../config/tuning';
@@ -103,7 +103,8 @@ export interface WeaponTally { hits: number; damage: number }
 export interface DuelResult {
   /** 0 is the player, 1 is everyone else, null is a draw. */
   winner: 0 | 1 | null;
-  by: 'knockout' | 'decision';
+  /** `endured`: held out until the clock stopped. `escaped`: the Courier got away. */
+  by: 'knockout' | 'decision' | 'endured' | 'escaped';
   time: number;
   /** The player's health, and what the opponents have left between them. */
   hp: [number, number];
@@ -151,6 +152,8 @@ export interface DuelOptions {
   attackers?: number;
   /** Seconds to take off the time before the ring closes. */
   hurry?: number;
+  /** A fight with a clock. */
+  goal?: Goal;
 }
 
 /** A complete, self-contained fight. Robot 0 is the player. Restarting means building a new one. */
@@ -178,6 +181,8 @@ export class Duel {
   /** Longer fights reach overtime later. */
   readonly extraTime: number;
 
+  readonly goal: Goal | null;
+
   private events: SimEvent[] = [];
   private drivers: (Controller | null)[] = [];
   /** Who each opponent is after, and when it last looked round. */
@@ -203,6 +208,7 @@ export class Duel {
 
   constructor(playerRig: PlayerRigId, options: DuelOptions = {}) {
     this.rng = makeRng(options.seed ?? 1);
+    this.goal = options.goal ?? null;
     this.countdown = options.countdown ?? MATCH.countdown;
     this.arena = ARENAS[options.arena ?? 'yard'];
     this.physics = new PhysicsWorld(this.arena);
@@ -266,6 +272,8 @@ export class Duel {
   }
   /** Size of the safe area against the full arena. */
   get zone(): number { return this.arena.scale * zoneScale(this.time, this.extraTime); }
+  /** Seconds left on the clock of a fight that has one. */
+  get timeLeft(): number { return this.goal ? Math.max(0, GOALS[this.goal].time - this.time) : Infinity; }
   get overtimeAt(): number { return MATCH.overtime + this.extraTime; }
   get endsAt(): number { return MATCH.end + this.extraTime; }
 
@@ -1457,6 +1465,8 @@ export class Duel {
     const left = others.some((r) => !r.dead);
     if (me.dead || !left) {
       this.conclude(me.dead && !left ? null : me.dead ? 1 : 0, 'knockout');
+    } else if (this.goal && this.timeLeft <= 1e-6) {
+      this.conclude(this.goal === 'survive' ? 0 : 1, this.goal === 'survive' ? 'endured' : 'escaped');
     } else if (this.time >= this.endsAt - 1e-6) {
       const diff = me.hp / me.rig.hp - this.bestShare();
       this.conclude(Math.abs(diff) < 1e-4 ? null : diff > 0 ? 0 : 1, 'decision');
@@ -1490,7 +1500,8 @@ export class Duel {
       winner, by, time: this.time, hp: [this.player.hp, others.reduce((s, r) => s + r.hp, 0)],
       share: [this.player.hp / this.player.rig.hp, this.bestShare()],
       taken: this.taken, bestImpact: this.bestImpact, finalHit: this.finalHit,
-      salvage: this.wreckage(others),
+      // Whoever still runs when the clock stops leaves with all it has.
+      salvage: this.wreckage(by === 'endured' || by === 'escaped' ? others.filter((r) => r.dead) : others),
       lost: this.player.parts.filter((p) => !p.intact).map(({ part, mount }) => ({ part, mount })),
     };
   }

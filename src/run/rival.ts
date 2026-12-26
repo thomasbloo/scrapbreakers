@@ -16,7 +16,7 @@ const active = (part: PartId): boolean => !!PARTS[part].action;
 
 /** Build the grudge from the wreck. Null if nothing of yours would fit on it. */
 export function makeRival(id: EnemyId, gear: readonly Fitting[], last: Rival | null): Rival | null {
-  if (id === 'welder') return null;
+  if (id === 'welder' || id === 'courier') return null;
   const boss = BOSSES.includes(id);
   // A boss keeps all it needs. Anyone else trades its second part for one of yours.
   let parts = boss ? [...ENEMY_LOADOUTS[id][0]!] : ENEMY_LOADOUTS[id][0]!.slice(0, 1);

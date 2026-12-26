@@ -142,6 +142,7 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 .rig.locked { border-style: dashed; } .rig.locked dl { opacity: .5; }
 .plain { min-height: 44px; padding: 0 14px; font-size: 15px; font-weight: 700; background: #0d0f1099; border-radius: 6px; }
 
+#stop-map .mark { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 #stop-map .rival .pip { fill: var(--amber); }
 /* Salvage, shop, modifiers and road: choices left, rig right */
 .bay { display: grid; grid-template: auto 1fr auto / min(47%, 420px) minmax(0, 1fr); column-gap: 20px; background: linear-gradient(90deg, #15191cf5 0 36%, #15191c00 60%); }
@@ -175,7 +176,9 @@ h1, h2 { font-weight: 800; line-height: 1; letter-spacing: -.01em; }
 
 .mounts:empty, .acts:empty { display: none; }
 #stop[data-phase=shop] .offers { display: grid; grid-template-columns: 1fr 1fr; align-content: center; }
-#stop[data-phase=shop] .offer { min-height: 54px; padding: 4px 8px; } #stop[data-phase=shop] .offer b { font-size: 15px; gap: 4px; } .offer.dear em { background: #5c1a10; color: #ffd9cf; }
+#stop[data-phase=shop] .offer { min-height: 54px; padding: 4px 8px; } #stop[data-phase=shop] .offer b { font-size: 15px; gap: 4px; }
+@media (max-height: 400px) { #stop[data-phase=shop] .offer { min-height: 46px; padding: 2px 8px; } #stop[data-phase=shop] .offer b { font-size: 14px; letter-spacing: -.2px; } #stop[data-phase=shop] .offer span { font-size: 12.5px; line-height: 1.15; } }
+ .offer.dear em { background: #5c1a10; color: #ffd9cf; }
 #stop[data-phase=route] .offer { padding: 8px 12px; } #stop[data-phase=route] .offer span { margin-top: 2px; }
 #stop[data-phase=route] #stop-stats { display: none; } #stop[data-phase=mods] #stop-stats { visibility: hidden; }
 #stop-map { max-width: 100%; padding: 5px 6px 3px; background: #0d0f10c8; border-radius: 6px; } #stop-map:empty { display: none; }

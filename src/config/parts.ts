@@ -267,6 +267,10 @@ export const ENEMY_LOADOUTS: Record<EnemyId, Fitting[][]> = {
   welder: [
     [{ part: 'repair', mount: 'rear' }, { part: 'plate', mount: 'front' }],
   ],
+  // The cargo it carries on a run is drawn from CARGO.
+  courier: [
+    [{ part: 'cannon', mount: 'rear' }],
+  ],
   drone: [
     [{ part: 'spikes', mount: 'front' }],
     [{ part: 'saw', mount: 'right' }],
@@ -303,6 +307,9 @@ export const PREFERENCE: Record<PlayerRigId, PartId[]> = {
   magpie: ['saw', 'spikes', 'swing', 'piston', 'flamer', 'plate', 'cannon', 'coil', 'afterburner', 'repair', 'flail', 'magnet', 'mines'],
 };
 
+/** What a Courier may be carrying: the dear things. */
+export const CARGO: PartId[] = ['coil', 'magnet', 'flamer', 'cannon', 'flail'];
+
 export const INTRO: Record<EnemyId, string> = {
   rammer: 'Charges in a straight line. Its rear is exposed.',
   sidewinder: 'Circles to keep the saw on you. Its left side is harmless.',
@@ -310,6 +317,7 @@ export const INTRO: Record<EnemyId, string> = {
   marksman: 'Shoots from its left side. Rush it while it reloads.',
   torch: 'Breathes fire ahead of it until it overheats. Get behind it.',
   welder: 'Repairs its partner and runs from you. Take it out first.',
+  courier: 'Runs with a rare part on its tail. Wreck it from the front or side and the part is yours.',
   drone: 'Light and quick. One solid hit sends it flying.',
   bruiser: 'Shoves you into walls. Dodge the shove, then hit back.',
   bulwark: 'Its nose is shielded. Bait the shove and get behind it.',

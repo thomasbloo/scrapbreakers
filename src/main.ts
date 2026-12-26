@@ -398,7 +398,7 @@ class App {
       const { fight, mods } = run.state;
       const e = run.encounter;
       Object.assign(options, {
-        enemies: specsFor(e, fight), freeForAll: e.freeForAll, arena: e.arena, mods, attackers: run.attackers, hurry: rulesOf(run.level).hurry,
+        enemies: specsFor(e, fight), freeForAll: e.freeForAll, arena: e.arena, mods, attackers: run.attackers, hurry: rulesOf(run.level).hurry, goal: e.goal,
         playerHp: run.loadout.hp, playerFittings: run.loadout.fittings, wear: fight >= RUN.wearFrom,
       } satisfies DuelOptions);
     } else {
@@ -412,7 +412,9 @@ class App {
     const { arena } = this.duel;
     const round = !run ? '' : run.state.fight === RUN.boss ? 'Boss' : `Fight ${run.state.fight}`;
     const tip = arena.id !== 'yard' ? `${arena.name}. ${arena.hazard}.` : run ? 'Outlined parts can break. Any you spare are yours to take.' : '';
-    const warned = run?.state.fight === RUN.wearFrom ? `From here on your own parts can be knocked off too. ${arena.hazard}.` : tip;
+    const { goal } = this.duel;
+    const task = goal === 'survive' ? 'Hold out until the clock stops.' : goal === 'heist' ? 'Wreck it before the clock stops. Spare the part on its tail.' : null;
+    const warned = task ? `${task} ${arena.hazard}.` : run?.state.fight === RUN.wearFrom ? `From here on your own parts can be knocked off too. ${arena.hazard}.` : tip;
     this.hud.start(this.duel, round, warned);
     const [first, second] = this.duel.player.actions;
     this.input.touch.setKinds(first?.kind ?? 'none', second?.kind ?? 'none');
@@ -478,7 +480,7 @@ class App {
     let rival: Rival | null = null;
     if (run) {
       const met = run.facingRival;
-      const report = { won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, killer: this.killer(r) };
+      const report = { won: r.winner === 0, hp: r.hp[0], time: r.time, parts: r.salvage, lost: r.lost, killer: this.killer(r), escaped: r.by === 'escaped' };
       run.finishFight(report);
       rival = run.grudge(report);
       if (rival || (met && report.won)) this.files.setRival(rival);

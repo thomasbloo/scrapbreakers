@@ -1,7 +1,7 @@
 // Every gameplay number lives here. Units: metres, seconds, degrees, HP.
 
 export type PlayerRigId = 'gladiator' | 'juggernaut' | 'gunner' | 'magpie';
-export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'torch' | 'welder' | 'drone' | 'bruiser' | 'bulwark' | 'harvester' | 'cyclone';
+export type EnemyId = 'rammer' | 'sidewinder' | 'mauler' | 'marksman' | 'torch' | 'welder' | 'drone' | 'bruiser' | 'bulwark' | 'harvester' | 'cyclone' | 'courier';
 export type RigId = PlayerRigId | EnemyId;
 /** What an action button does. The brake belongs to a chassis, the rest to equipment. */
 export type PrimaryKind = 'slash' | 'handbrake' | 'gun' | 'shove' | 'magnet' | 'flame' | 'spin' | 'none';
@@ -79,10 +79,10 @@ export const RIGS: Record<RigId, RigDef> = {
     hint: 'Hold and drag GUN to aim: full damage. A quick tap aims itself but hits softer.',
   },
   magpie: {
-    id: 'magpie', name: 'Magpie', hp: 100, mass: 8, maxSpeed: 12, turnDeg: 300,
+    id: 'magpie', name: 'Magpie', hp: 110, mass: 8, maxSpeed: 12, turnDeg: 300,
     half: { x: 0.8, z: 1.05 },
-    boost: { mult: 1.5, duration: 0.26, cooldown: 1.9, steer: 2.4, grip: 30 },
-    brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 }, mineScale: 1.7,
+    boost: { mult: 1.5, duration: 0.26, cooldown: 1.6, steer: 2.4, grip: 30 },
+    brake: false, spikes: false, spikeScale: { front: 0.25, flank: 1.25 }, mineScale: 2.1,
     signature: 'Magnet and mines',
     hint: 'Every BOOST drops a mine. Lay two or three, then PULL to slam them into your target.',
   },
@@ -128,6 +128,13 @@ export const RIGS: Record<RigId, RigDef> = {
     boost: { mult: 1.7, duration: 0.4, cooldown: 3, steer: 0, grip: 9 },
     brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
     signature: 'Repairs others', hint: '',
+  },
+  courier: {
+    id: 'courier', name: 'Courier', hp: 120, mass: 8, maxSpeed: 7.2, turnDeg: 250,
+    half: { x: 0.78, z: 1.15 },
+    boost: { mult: 1.75, duration: 0.4, cooldown: 3.6, steer: 1, grip: 20 },
+    brake: false, spikes: false, spikeScale: { front: 1, flank: 1 },
+    signature: 'Runs away', hint: '',
   },
   drone: {
     id: 'drone', name: 'Drone', hp: 65, mass: 5, maxSpeed: 8, turnDeg: 270,
@@ -219,6 +226,13 @@ export const FLAME = { range: 3.9, halfDeg: 20, damage: 4, interval: 0.15, burn:
 
 /** A chain that clears the space all round. Reach is from the centre of the robot. */
 export const FLAIL = { windup: 0.12, duration: 1.05, radius: 3, damage: 8, interval: 0.32, push: 4.5, stagger: 0.16, cooldown: 3.4 };
+
+/** Runs for it. Boosts when you are this close, and looks this far ahead for a way out. */
+export const COURIER_AI = { scare: 4.2, look: 4.5 };
+
+/** Fights with a clock. Hold out until it stops, or wreck the Courier before it does. */
+export const GOALS = { survive: { time: 45 }, heist: { time: 40 } };
+export type Goal = keyof typeof GOALS;
 
 /** A rival with your weapon: seconds of warning, seconds between uses, and what it hits for against your own. */
 export const THIEF = { first: 5, warn: 0.75, rest: 5, turnDeg: 150, aimDeg: 75, blade: 0.6, shots: 3 };

@@ -48,7 +48,7 @@ describe('route', () => {
       for (const [id] of ids(2)) expect(['sidewinder', 'marksman', 'torch']).toContain(id);
       expect(ids(3)[0]).toEqual(['drone', 'drone']);
       expect([['mauler'], ['rammer', 'welder']]).toContainEqual(ids(3)[1]);
-      expect(encountersFor(seed, 4)).toMatchObject([{ arena: 'pit', foes: [{ id: 'bruiser' }] }]);
+      expect(encountersFor(seed, 4)).toMatchObject([{ arena: 'pit', foes: [{ id: 'bruiser' }] }, { goal: expect.stringMatching(/survive|heist/) }]);
       expect(encountersFor(seed, 5)).toMatchObject([{ freeForAll: true, tier: 'standard' }, { tier: 'elite' }]);
       expect([['bulwark'], ['bruiser', 'welder']]).toContainEqual(ids(5)[1]);
       expect([['harvester'], ['cyclone']]).toContainEqual(ids(6)[0]);
@@ -83,7 +83,7 @@ describe('route', () => {
           expect(e.tier === 'boss').toBe(champion);
           expect(ARENAS[e.arena]).toBeDefined();
           if (e.freeForAll) expect(e.foes.length).toBeGreaterThan(1);
-          if (n <= RUN.hpFrom) for (const s of specsFor(e, n)) expect(s.hp).toBeLessThanOrEqual(RUN.hp[s.id]);
+          if (n <= RUN.hpFrom && e.goal !== 'survive') for (const s of specsFor(e, n)) expect(s.hp).toBeLessThanOrEqual(RUN.hp[s.id]);
         }
       }
     }

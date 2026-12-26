@@ -3,7 +3,7 @@ import { TOP_LEVEL } from '../config/levels';
 import { MOD_IDS } from '../config/mods';
 import { PARTS, SLOTS, type PartId } from '../config/parts';
 import { RUN } from '../config/run';
-import { PLAYER_RIGS, RIGS, type PlayerRigId } from '../config/tuning';
+import { GOALS, PLAYER_RIGS, RIGS, type PlayerRigId } from '../config/tuning';
 import type { Rival } from './rival';
 import type { RunState } from './run';
 
@@ -45,7 +45,7 @@ function sound(s: RunState): boolean {
     && (l.broken === undefined || l.broken.every((f) => isPart(f.part) && SLOTS.includes(f.mount)))
     && l.spares.every(isPart) && l.fittings.every((f) => isPart(f.part) && SLOTS.includes(f.mount))
     && s.mods.every((m) => MOD_IDS.includes(m)) && s.modOffers.every((m) => MOD_IDS.includes(m))
-    && !!s.options[s.picked] && s.options.every((e) => ARENA_IDS.includes(e.arena) && e.foes.length > 0 && e.foes.every((f) => f.id in RIGS && f.parts.every((p) => isPart(p.part))))
+    && !!s.options[s.picked] && s.options.every((e) => ARENA_IDS.includes(e.arena) && (!e.goal || e.goal in GOALS) && e.foes.length > 0 && e.foes.every((f) => f.id in RIGS && f.parts.every((p) => isPart(p.part))))
     && s.offers.every((o) => (o.kind !== 'part' && o.kind !== 'mend') || isPart(o.part))
     && (s.level === undefined || (Number.isInteger(s.level) && s.level >= 0 && s.level <= TOP_LEVEL))
     && (!s.rival || soundRival(s.rival))

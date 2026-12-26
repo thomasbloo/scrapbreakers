@@ -35,6 +35,7 @@ const INTENTS: Record<Intent, [text: string, cls: string]> = {
   windup: ['Winding up a shove', 'warn'], shove: ['Shoving', 'danger'],
   ignite: ['Lighting up, get clear!', 'warn'], burn: ['Breathing fire, get behind!', 'danger'],
   swingwarn: ['Swinging your arm, dodge!', 'warn'], pullwarn: ['Pull coming, get away!', 'warn'],
+  flee: ['Getting away', ''],
   spinwarn: ['Spinning up, back off!', 'warn'], whirl: ['Lead it into a wall!', 'danger'], mend: ['Repairing its partner', 'warn'],
   intake: ['Intake starting, get out!', 'warn'], suck: ['Pulling you in, boost!', 'danger'],
 };
@@ -169,7 +170,9 @@ export class Hud {
         if (r.out) this.float(view, r.pos.x, r.pos.z, `${r.rig.name} down`, 'info', 24);
         else this.say('Knockout', '', 2);
       } else if (e.type === 'mod') this.float(view, e.at.x, e.at.z, MODS[e.mod].name, 'mod', 18);
-      else if (e.type === 'result' && e.result.by === 'decision') this.say('Time', '', 1);
+      else if (e.type === 'result' && e.result.by !== 'knockout') {
+        this.say(e.result.by === 'endured' ? 'You held out' : e.result.by === 'escaped' ? 'It got away' : 'Time', '', 1.6);
+      }
       else if (e.type === 'partBroken') {
         this.float(view, e.at.x, e.at.z, `${PARTS[e.part].name} ${e.robot ? 'destroyed' : 'lost'}`, e.robot ? 'part' : 'hurt', 22);
         if (e.robot === 0) this.loseControl(duel);
@@ -266,10 +269,11 @@ export class Hud {
     for (const r of duel.robots) if (r.index > 0) this.updateFoe(duel, r);
     c.set('low', String(p.hp / p.rig.hp < 0.3), (v) => this.root.classList.toggle('low', v === 'true'));
 
-    const t = Math.floor(duel.time + 1e-6);
+    // Fights with a clock count down, the rest count up.
+    const t = duel.goal ? Math.ceil(duel.timeLeft - 1e-6) : Math.floor(duel.time + 1e-6);
     c.set('clock', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`, (v) => {
       $('time').textContent = v;
-      $('clock').classList.toggle('over', duel.time >= duel.overtimeAt);
+      $('clock').classList.toggle('over', duel.goal ? duel.timeLeft < 10 : duel.time >= duel.overtimeAt);
     });
 
     this.control(this.boost, 'boost', 1 - p.boostCooldown / p.rig.boost.cooldown, p.boostCooldown <= 0, touch.boostDown);

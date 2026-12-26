@@ -1,12 +1,12 @@
 import { ARENAS, ARENA_IDS, type ArenaId } from '../config/arenas';
 import { INTRO } from '../config/parts';
 import { RUN } from '../config/run';
-import { BOSSES, RIGS, type EnemyId } from '../config/tuning';
+import { BOSSES, RIGS, type EnemyId, type Goal } from '../config/tuning';
 import { ENEMY_LOADOUTS } from '../config/parts';
 import type { DuelOptions } from '../sim/duel';
 import { $ } from './hud';
 
-interface Line { id: string; name: string; foes: EnemyId[]; freeForAll?: boolean; note?: string }
+interface Line { id: string; name: string; foes: EnemyId[]; freeForAll?: boolean; note?: string; goal?: Goal }
 
 const solo = (id: EnemyId): Line => ({ id, name: RIGS[id].name, foes: [id] });
 const LINES: Line[] = [
@@ -16,6 +16,7 @@ const LINES: Line[] = [
   { id: 'pair', name: 'Rammer + Marksman', foes: ['rammer', 'marksman'], note: 'They work together, but attack one at a time.' },
   { id: 'threeway', name: 'Three-way', foes: ['rammer', 'sidewinder'], freeForAll: true, note: 'Rammer and Sidewinder. They fight each other as well as you.' },
   ...BOSSES.map(solo),
+  { ...solo('courier'), goal: 'heist' },
 ];
 
 /** Pick any opponents and any arena for a one-off fight. */
@@ -54,11 +55,11 @@ export class SetupScreen {
 
   /** The plain Rammer keeps the simple rules it has had from the start: nothing on it can break. */
   get options(): DuelOptions {
-    const { foes, freeForAll } = this.line;
+    const { foes, freeForAll, goal } = this.line;
     if (this.line.id === 'rammer') return { arena: this.arena };
     const group = foes.length > 1;
     return {
-      arena: this.arena, freeForAll: !!freeForAll,
+      arena: this.arena, freeForAll: !!freeForAll, ...(goal && { goal }),
       enemies: foes.map((id, i) => {
         const kit = ENEMY_LOADOUTS[id][i % ENEMY_LOADOUTS[id].length]!;
         return { id, parts: group ? kit.slice(0, 1) : kit, hp: Math.round(RIGS[id].hp * (group && id !== 'drone' ? RUN.groupHp : 1)) };
