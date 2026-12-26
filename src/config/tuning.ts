@@ -408,7 +408,7 @@ export const CRANE_AI = {
   warn: 1.15, gap: 0.5, radius: 1.55, damage: 18, push: 7, stagger: 0.35,
   magnetWarn: 1, pull: 1.5, pullRange: 5, pullSpeed: 6, accel: 42, underMagnet: 1.75,
   /** Stay this close for `patience` seconds and the counterweight comes round. */
-  hug: 3.9, patience: 1, spinWarn: 0.95, spin: 1, spinRadius: 3.3, spinDamage: 8,
+  hug: 3.9, patience: 1, spinWarn: 0.95, spin: 1, spinRadius: 3.3, spinDamage: 7,
 };
 
 /** The cab's plating and speed by how many trailers it still has: none, one, two. */

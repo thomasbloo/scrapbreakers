@@ -1,6 +1,6 @@
 // Drives the production bundle in Chromium with real multi-touch.
 // Needs Playwright available globally or locally; it is not a project dependency.
-// Usage: npm run build && npm run smoke [-- outputDir [duel|garage|run|crowd]]
+// Usage: npm run build && npm run smoke [-- outputDir [duel|garage|run|road|chapters|crowd]]
 // Naming a part runs only that section, so they can run side by side.
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
@@ -18,7 +18,7 @@ try {
 
 const out = process.argv[2] ?? 'test-results';
 const part = process.argv[3];
-if (part && !['duel', 'garage', 'run', 'road', 'crowd'].includes(part)) throw new Error(`Unknown part: ${part}`);
+if (part && !['duel', 'garage', 'run', 'road', 'chapters', 'crowd'].includes(part)) throw new Error(`Unknown part: ${part}`);
 if (!existsSync('dist/index.html')) throw new Error('Run npm run build first.');
 mkdirSync(out, { recursive: true });
 
@@ -411,6 +411,50 @@ async function roadChecks() {
   check('then starts a new one', (await state()).mode === 'fight');
 }
 
+/** The later chapters, reached by moving a saved run down the road. */
+async function chapterChecks() {
+  await page.tap('[data-rig=gladiator]');
+  await page.tap('#fight');
+  await win();
+  const jump = async (fight) => {
+    await page.evaluate((n) => {
+      const s = JSON.parse(localStorage.getItem('scrapbreakers.run'));
+      localStorage.setItem('scrapbreakers.run', JSON.stringify({ ...s, fight: n, wins: n, used: { saw: 400, swing: 300, cannon: 200, mines: 20 } }));
+    }, fight);
+    await reload();
+    await page.tap('#fight');
+    await page.tap('#salvage-go');
+    for (let i = 0; i < 4 && (await run()).phase !== 'route'; i++) await page.tap('#stop-go');
+  };
+  for (const [fight, boss, robots, arena] of [[12, 'crane', 2, 'foundry'], [15, 'roadtrain', 4, 'switchyard'], [18, 'champion', 2, 'grand']]) {
+    await jump(fight - 1);
+    await page.waitForTimeout(250);
+    await shot(`route-${fight}`);
+    check(`the road to the ${boss} fits`, await stopFits() && (await run()).fight === fight, await page.textContent('#stop-sub'));
+    await page.tap('#stop-go');
+    await until((x) => x.phase === 'fight');
+    const s = await state();
+    check(`the ${boss} waits in the ${arena}`, s.robots.length === robots && s.arena === arena && (await run()).encounter.foes[0].id === boss);
+    if (boss === 'champion') check('it wears what was used most', s.parts.slice(0, 2).map((p) => p.part).join() === 'saw,swing', s.parts.map((p) => p.part).join());
+    await page.waitForTimeout(1200);
+    await shot(boss);
+    await win();
+    const { mode } = await state();
+    if (boss === 'roadtrain') check('halfway down a chapter there is no crown', mode === 'salvage');
+    else {
+      await page.waitForTimeout(200);
+      await shot(`crown-${fight}`);
+      check('the end of a chapter asks whether to stop, and fits', mode === 'crown' && await inside('#crown button, #crown .card') === 0, await page.textContent('#crown-line'));
+      await page.tap('#keep-fighting');
+    }
+    check('salvage fits', await inside(salvageLayout) + await clashes(salvagePieces) === 0);
+  }
+  await page.tap('#salvage-go');
+  for (let i = 0; i < 6 && (await run()).phase !== 'route'; i++) await page.tap('#stop-go');
+  await shot('endless');
+  check('then the endless circuit', (await run()).fight === 19 && /Endless/.test(await page.textContent('#stop-sub')) && await stopFits());
+}
+
 async function crowdChecks() {
   await page.tap('[data-rig=juggernaut]');
   const visit = async (foe, arena, wait = 1500) => {
@@ -534,7 +578,7 @@ try {
   await page.goto(`${url}?debug&seed=7`);
   await page.waitForSelector('#menu:not([hidden])', { timeout: 30000 });
   await page.waitForTimeout(500);
-  const sections = { duel: duelChecks, garage: garageChecks, run: runChecks, road: roadChecks, crowd: crowdChecks };
+  const sections = { duel: duelChecks, garage: garageChecks, run: runChecks, road: roadChecks, chapters: chapterChecks, crowd: crowdChecks };
   for (const [name, checks] of Object.entries(sections)) {
     if (part && part !== name) continue;
     await checks();

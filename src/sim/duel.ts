@@ -1524,6 +1524,14 @@ export class Duel {
     const by = source !== null && target.index === 0 ? this.robots[source]!.mind : null;
     if (by && hit.damage >= MIND.gloatFor) by.pleased = this.time;
     if (extra.part) this.checkPart(target, extra.part, source);
+    else if (target.index > 0 && WEARS.has(weapon)) {
+      // Nothing can reach a roof squarely, so what hits the bare hull shakes loose what sits on top.
+      const roof = target.partAt('roof');
+      if (roof) {
+        roof.durability -= hit.damage * PART_RULES.roofShare;
+        this.checkPart(target, roof, source);
+      }
+    }
     if (target.index === 0) for (const p of target.parts) this.checkPart(target, p, source);
     if (weapon === 'wall' && target.index > 0 && target.dead && this.mods.has('flywheel') && !target.fallen) {
       this.player.boostCooldown = 0;

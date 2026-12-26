@@ -36,14 +36,14 @@ export const RUN = {
   surviveHp: 1.4,
   /** Opponents come softer than in a single duel: many fights share one hull. */
   hp: {
-    rammer: 190, sidewinder: 170, mauler: 290, marksman: 130, torch: 145, welder: 120, drone: 72, bruiser: 210, bulwark: 245, harvester: 330, cyclone: 320, courier: 130, crane: 340, roadtrain: 260, trailer: 105, champion: 330,
+    rammer: 190, sidewinder: 170, mauler: 290, marksman: 130, torch: 145, welder: 120, drone: 72, bruiser: 210, bulwark: 245, harvester: 345, cyclone: 335, courier: 130, crane: 420, roadtrain: 240, trailer: 100, champion: 390,
   } as Record<EnemyId, number>,
   /** Each machine in a group is this much of its usual self. Drones are always in groups. */
   groupHp: 0.65,
-  /** Endless: health only starts to climb after this fight, by this share per fight. */
-  hpFrom: 20, hpStep: 0.06,
+  /** Health only starts to climb after this fight, by this share per fight. */
+  hpFrom: 8, hpStep: 0.025,
   /** From this fight on, two of a team may attack at once. */
-  pairsFrom: 13,
+  pairsFrom: 10,
 };
 
 /** What each machine is worth when endless fights are put together. */

@@ -92,7 +92,7 @@ export class StopScreen {
     const chapter = chapterOf(fight);
     const place = chapter === null ? 'Endless circuit' : CHAPTERS[chapter]!.name;
     $('stop-title').textContent = fightName(fight);
-    $('stop-sub').textContent = `${place}. ${forks ? 'Pick your next fight.' : options[0]!.tier === 'boss' ? 'This is what you built it for.' : 'Only one way on.'}`;
+    $('stop-sub').textContent = `${place}. ${forks ? 'Pick your next fight.' : options[0]!.tier === 'boss' ? 'Boss ahead.' : 'Only one way on.'}`;
     options.forEach((e, i) => {
       this.card(String(i), encounterName(e), [TIER[e.tier], e.foes[0]!.scar ? 'Last round' : e.foes[0]!.stolen ? 'Settle it' : '', e.foes.length === 1 && !e.foes[0]!.stolen && e.foes[0]!.temper ? TEMPERS[e.foes[0]!.temper].name : '', e.freeForAll ? 'Three-way' : '', e.goal ? `${GOALS[e.goal].time} seconds` : ''].filter(Boolean).join(', '),
         this.briefing(e), i === picked, () => {

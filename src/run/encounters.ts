@@ -127,7 +127,7 @@ function deal(seed: number, fight: number): Encounter[] {
     // The Harbour
     case 13: return [meet(rng, ['sidewinder', 'marksman'], 'standard', 'harbour'), meet(rng, ['mauler', 'drone'], 'elite', b === 'harbour' ? a : b)];
     case 14: return [meet(rng, pick(rng, [['mauler', 'torch'], ['bulwark', 'sidewinder'], ['bruiser', 'marksman']] as EnemyId[][]), 'standard', a, true), special(seed, fight)];
-    case 15: return [meet(rng, ['roadtrain'], 'boss', 'harbour')];
+    case 15: return [meet(rng, ['roadtrain'], 'boss', 'switchyard')];
     case 16: return [meet(rng, ['bruiser', 'torch'], 'standard', 'pit'), meet(rng, ['mauler', 'marksman'], 'elite', b)];
     case 17: return [
       meet(rng, pick(rng, [['rammer', 'sidewinder', 'torch'], ['bruiser', 'marksman', 'drone']] as EnemyId[][]), 'standard', a, true),
@@ -143,7 +143,7 @@ function endless(rng: Rng, seed: number, fight: number, [a, b]: [ArenaId, ArenaI
   if (fight % RUN.championEvery === 0) {
     const guard: EnemyId[] = past < 6 ? ['drone'] : past < 12 ? [pick(rng, ['marksman', 'sidewinder'])] : ['marksman', 'drone'];
     const boss = bossOf(seed, fight, [...FIRST_BOSSES, 'crane', 'roadtrain']);
-    return [meet(rng, [boss, ...(boss === 'roadtrain' ? [] : guard)], 'boss', boss === 'roadtrain' ? 'harbour' : boss === 'crane' ? 'foundry' : pick(rng, ['containers', 'depot']))];
+    return [meet(rng, [boss, ...(boss === 'roadtrain' ? [] : guard)], 'boss', boss === 'roadtrain' ? 'switchyard' : boss === 'crane' ? 'foundry' : pick(rng, ['containers', 'depot']))];
   }
   const budget = Math.min(10, 6 + Math.floor(past / 3));
   const team = (rivals = false): EnemyId[] => {

@@ -3,54 +3,51 @@
 Build a combat robot from the wrecks of its opponents. Drive it yourself. Fight until it breaks.
 The full design is in [CLAUDE.md](CLAUDE.md).
 
-## Current milestone: M7, better driving and smarter opponents
+## Current milestone: M8, three chapters
 
-The owner picked these from a list of suggestions.
+The owner picked these seven from a list of suggestions.
 
-**Driving**
+1. **Weapon upgrades.** Service stops improve your rig's own weapon twice, and it looks different each time.
+2. **Two paths each.** The second improvement is a choice that changes how you drive.
+3. **Toughen it.** The same tile makes that weapon harder to break.
+4. **Three chapters.** Scrapyard, Foundry, Harbour: six fights each, with their own places, opponents and boss. Your car carries over.
+5. **Two new bosses.** The Crane drops wrecks and a magnet. The Road Train loses its trailers one by one.
+6. **The Champion.** The last boss is built like your rig and wears the parts that did the most damage on this run.
+7. **Frozen harbour.** Ice you slide on, and containers swinging across.
 
-- Each rig has its own weight: time to top speed, coasting, grip and turning.
-- Hard turns at speed slide, then bite. A boost out of a slide lasts a fifth longer and burns blue. **Extra grip** in the settings calms the slides.
-- A boost starts harder and runs out softly. Its average speed is still 1.8 times cruise.
-- Exhaust smoke from every machine: a light haze when driving, a thick plume on a boost or a charge. Low graphics thins it.
-- Tyre marks, dust, body lean on springs and a camera that draws back with speed.
-- An engine note, tyre squeal and scraping, for your own machine only.
-- A shallow touch on a wall slides along it. Only a square hit stops you.
+Also fixed: in one run out of eight, one of the two roads at fight 2 had no arena, and the choice screen broke. That bug was in the published M7.
 
-**Opponents**
+M1 and M2 were approved after phone playtests. M3, M5 and M6 were merged on the owner's word. The owner played M4 on a phone and found it too easy, and played M7 on a phone from the live site. The fixes that followed are published. **M8 has not been played on a phone.**
 
-- Each ordinary opponent has a character from fight 2 on, shown before the fight.
-- Badly hurt, or without its main weapon, it turns reckless or guarded.
-- It learns which way you dodge and aims there. The floor always shows the line it will really take, so it can be bluffed.
-- Partners come round your side while one has your attention.
-- They hesitate, overshoot and get carried away.
-- A beaten rival comes back once more and has learned from what beat it.
+A run saves itself at every step and carries on after closing the page. Runs saved before M8 still load, and one past fight 6 carries on in the Foundry.
 
-No attack hits harder and no warning is shorter.
+| Rig | First improvement, 30 scrap | Then one of these, 50 scrap |
+| --- | --- | --- |
+| Gladiator | Cuts do a fifth more damage | Long blade: reaches 0.9 m further. Double swing: cuts again on the way back |
+| Juggernaut | Spikes do a fifth more damage | Battering ram: throws them twice as far, and walls hurt them more. Drill tips: bites through noses too |
+| Gunner | Shots do a fifth more damage | Scattershot: five pellets, short range. Piercing bolt: goes through shields, plates and robots |
+| Magpie | Mines do a fifth more damage | Cluster rack: two mines per boost. Shock mines: whoever hits one stands still for a second |
 
-Six fights on a branching road to a boss, with a service stop after fights 2 and 4, then endless fights for score.
-It also has the two additions the owner asked for: arena hazards, and fights against several opponents.
-A run saves itself at every step and carries on after closing the page.
-
-M1 and M2 were approved after phone playtests. M3 was merged on the owner's word. The owner played M4 on a phone and found it too easy.
-M5 and M6 were merged on the owner's word. The owner played M7 on a phone from the live site. See "After the M7 playtest".
+Toughening costs 25 scrap and makes the weapon last 1.8 times as long.
 
 ### How a run works
 
-| Fight | You meet | Then |
-| --- | --- | --- |
-| 1 | Rammer | |
-| 2 | Two of Sidewinder, Marksman and Torch | Service stop |
-| 3 | Two drones, or an elite: the Mauler, or a Rammer with a Welder | |
-| 4 | Bruiser in the spiked pit, or a fight with a clock | Service stop |
-| 5 | A three-way, or an elite: the Bulwark, or a Bruiser with a Welder | |
-| 6 | The Harvester or the Cyclone (boss) | Bank the run or keep fighting |
-| 7+ | Mixed groups of up to three. Every fifth fight is a champion | Service stop every third win |
+| Fight | The Scrapyard | The Foundry | The Harbour |
+| --- | --- | --- | --- |
+| 1 | Rammer | Torch with a drone, or the Mauler | Sidewinder and Marksman on the ice, or the Mauler with a drone |
+| 2 | Two of Sidewinder, Marksman and Torch | A machine with a drone, or a fight with a clock | A three-way, or a fight with a clock |
+| 3 | Two drones, or an elite | A three-way, or the Mauler with a Welder | The Road Train |
+| 4 | Bruiser in the spiked pit, or a fight with a clock | Bruiser and Rammer in the pit, or the Bulwark | Bruiser and Torch in the pit, or Mauler and Marksman |
+| 5 | A three-way, or an elite | Three drones, or the Bulwark with a partner | Three at once, or two heavy machines |
+| 6 | The Harvester or the Cyclone | The Crane | The Champion |
 
-- A rival from your last run stands in for the elite at fight 3, or for the boss if it was one.
+- Service stops come after fights 2, 4 and 6 of each chapter. After each chapter boss you bank the run or drive on.
+- After the Champion it never ends: mixed groups of up to three, a boss every fifth fight and a stop every third.
+- Beating the first boss opens the next level and the Magpie, as before.
+- A rival from your last run stands in for the elite at fight 3, or for the first boss if it was one. The later bosses take no part and hold no grudge.
 - One hull for the whole run, with 15% back after a win, or half that from level 2. A defeat or a draw ends it, and gear and scrap are gone.
 - You start with 10 scrap. A win pays 20, an elite 35, the boss 50. You also take one surviving part, or 12 scrap.
-- Outlined parts have 75 durability, the bosses' side machinery 70. A hit on one takes the full amount and passes half to the hull.
+- Outlined parts have 75 durability, the bosses' side machinery 70 to 80. A hit on one takes the full amount and passes half to the hull.
 - Elites and bosses also give one of three modifiers, kept for the run. As long as you lack one that works with your build, one is offered.
 - The shop sells three parts, one set of wheels or engine and one modifier, repairs a quarter of the hull for 15, and restocks for 5, then 10, then 15.
 - Best run: most wins, then the higher level, then most elites, then the shortest fighting time.
@@ -66,8 +63,16 @@ Each level keeps every rule before it. No level shortens a warning.
 | 2 | Wins patch up only half as much hull |
 | 3 | Lone opponents carry one more part, which you can take |
 | 4 | Teams attack two at a time from the start |
-| 5 | The boss brings a drone |
+| 5 | Bosses bring a drone. The Road Train is already three machines |
 | 6 | The ring starts closing 20 seconds sooner |
+
+### The later bosses
+
+| Boss | What it does | What to do |
+| --- | --- | --- |
+| Crane | Drops wrecks on red circles, 1.15 s after marking them: where you are, then where you are going. A blue circle is its magnet, which holds you while a wreck comes down on it | Keep turning, and save a boost for the magnet. Stay close and it swings its counterweight, with a warning. Break its hoist to stop the magnet, its winch to slow the wrecks |
+| Road Train | Charges with two trailers behind it. One shoots, one leaves mines | Two trailers stop 60% of the damage to the cab, one stops 35%. Each one lost makes it faster. Wreck the cab and it is all over |
+| Champion | Your weapons, each after a warning, and charges in between | It has at most two weapons with a button and four parts. Break them like any other |
 
 ### Rivals
 
@@ -105,6 +110,8 @@ Fight 1, bosses, Couriers and Welders have none. The numbers are in `src/config/
 | Sawmill | Two saws run back and forth along slots in the floor | Hold or shove them across a slot |
 | Switchyard | Six floor switches drop a press or light the oil. Anyone can drive over them | Cross a switch, then the press, with someone behind you |
 | Spiked pit | Small ring, and its walls hurt far more | Knock them into the wall |
+| Frozen harbour | Ice gives no grip. Two containers swing along marked lanes and throw what they hit | Shove or lure them into a lane |
+| Grand arena | Spiked walls all round, and four floor vents | Knock them into the wall |
 
 Every hazard warns before it hurts, and hurts everyone alike.
 
@@ -114,7 +121,7 @@ Every hazard warns before it hurts, and hurts everyone alike.
 - In a three-way they also fight each other.
 - A Welder never fights alone. It repairs its partner until you hit it or break its arm.
 - Each machine in a group has 65% of its usual health and one breakable part.
-- **Single fight** in the menu has every opponent, three groups, a three-way, both bosses, the Courier and all nine arenas, without playing a run.
+- **Single fight** in the menu has every opponent, three groups, a three-way, all five bosses, the Courier and all eleven arenas, without playing a run.
 
 ### Garage rules
 
@@ -207,7 +214,7 @@ M3 decisions the brief left open:
 | Mines | 16 damage, last 14 s, never hurt their owner | Boosting past your own mine should not be a trap |
 | Magnet | Stops pulling at 2.4 m | You still have to finish the job |
 | Arc coil | 8 damage, 4.5 m | The arc never counts toward the next arc |
-| Roof parts | Never on enemies | A roof part could not be hit or spared in flat physics |
+| Roof parts | Never on enemies, until the M8 bosses | A roof part could not be hit or spared in flat physics |
 
 M4 decisions the brief left open, in `src/config/run.ts`, `arenas.ts` and `mods.ts`:
 
@@ -248,6 +255,19 @@ Share of runs in which scripted drivers beat the boss, 14 to 18 runs each, so gi
 They fight worse than a person and never build with a plan, so treat these as a comparison, not a forecast.
 They hold about 50 scrap at a stop, which buys one good part. Prices are unchanged.
 
+### Balance in M8
+
+Share of runs in which the practised scripted driver, who now buys upgrades, beats each chapter's boss at level 1. 30 runs each, so give or take 9 points:
+
+| Rig | Scrapyard | Foundry | Harbour |
+| --- | --- | --- | --- |
+| Gladiator | 47% | 33% | 20% |
+| Juggernaut | 43% | 13% | 3% |
+| Gunner | 57% | 47% | 17% |
+| Magpie | 30% | 30% | 20% |
+
+Opponents gain 2.5% health a fight from fight 9, instead of 6% from fight 13, because an improved weapon hits harder. The first bosses got 5% more. No warning was shortened.
+
 ### Balance in M7
 
 Share of runs in which the practised scripted drivers beat the boss at level 1, 20 to 24 runs each, so give or take 10 points:
@@ -280,12 +300,19 @@ production bundle in Chromium (needs Playwright). `npm run balance` and
 `npm run balance:run -- <rig>` print win rates and fight lengths for the scripted drivers.
 `npm run build:phone` writes a single self-contained HTML file to `dist-phone/`.
 
-The smoke run takes `duel`, `garage`, `run` or `crowd` after an output folder to run one section.
+The smoke run takes `duel`, `garage`, `run`, `road`, `chapters` or `crowd` after an output folder to run one section.
 
-Not checked: anything in M7 on a real phone, how the sounds sound and the vibration feels, real-device frame rate, Safari and Firefox.
+Not checked: anything in M8 on a real phone, how the sounds sound and the vibration feels, real-device frame rate, Safari and Firefox.
 
 ### Open questions for the playtest
 
+- Does an improved weapon feel like a new way to drive, or only a bigger number?
+- Which path did you pick, and would you take the other one next time?
+- Did you reach the Foundry? The Harbour? Which fight stopped you?
+- Could you see where the Crane's wrecks would land, and get out of the magnet?
+- Did you take the trailers off first, or go for the cab?
+- Did you recognise your own weapons on the Champion?
+- Is the ice fun or only annoying?
 - Do the rigs feel different in the thumb? Is the sliding fun or does it get in the way?
 - Is the engine sound welcome after ten minutes?
 - Did you notice an opponent's character without reading its label?

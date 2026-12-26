@@ -2,7 +2,7 @@ import { MODS } from '../config/mods';
 import { PART_IDS } from '../config/parts';
 import { PARTS } from '../config/parts';
 import { stolenParts, type Rival } from '../run/rival';
-import { CHAPTERS, chapterOf, stepOf } from '../config/chapters';
+import { CHAPTERS, LENGTH, chapterOf, stepOf } from '../config/chapters';
 import { LEVELS } from '../config/levels';
 import { PLAYER_RIGS, RIGS, SECRET_RIG, type PlayerRigId } from '../config/tuning';
 import type { RunState } from '../run/run';
@@ -73,7 +73,9 @@ export function fillMenu(saved: RunState | null, record: Best, lasting: boolean,
   $('level').innerHTML = `${LEVELS[level]!.name}, tap to change<small>${LEVELS[level]!.rule}</small>`;
   $('tagline').textContent = !lasting ? 'This browser blocks saving. Keep the page open.' : record.best ? `Best: ${scoreLine(record.best)}. Parts found: ${record.discovered.length}/${PART_IDS.length}`
     : `${CHAPTERS.length} chapters of six fights, on one hull.`;
-  $('fight').innerHTML = saved ? `Continue run<small>${RIGS[saved.rig].name}, ${saved.level ? `level ${saved.level + 1}, ` : ''}${chapterOf(saved.fight) === null ? '' : `${CHAPTERS[chapterOf(saved.fight)!]!.name.replace('The ', '')}, `}fight ${chapterOf(saved.fight) === null ? saved.fight : stepOf(saved.fight)}</small>` : 'Start run';
+  const c = saved && chapterOf(saved.fight);
+  const place = !saved ? '' : c === null ? `fight ${saved.fight}` : `${CHAPTERS[c]!.name.replace('The ', '')} ${stepOf(saved.fight)}/${LENGTH}`;
+  $('fight').innerHTML = saved ? `Continue run<small>${RIGS[saved.rig].name}, ${saved.level ? `L${saved.level + 1}, ` : ''}${place}</small>` : 'Start run';
   $('new-run').hidden = !saved;
   $('new-run').textContent = 'New run';
 }
